@@ -1,0 +1,35 @@
+"use client"
+import { useWorkspaceStore } from "@/lib/workspace-store"
+import { WorkspaceTopbar } from "../workspace-topbar"
+import { AdminSidebar } from "./sidebar"
+import { cn } from "@/lib/utils"
+import { useEffect } from "react"
+import { useRouter, usePathname } from "next/navigation"
+
+export function AdminLayout({ children, breadcrumbs }: { children: React.ReactNode; breadcrumbs?: { label: string; href?: string }[] }) {
+  const { isAuthenticated, activeWorkspace, canAccess, sidebarOpen, setLastVisitedPath } = useWorkspaceStore()
+  const router = useRouter()
+  const pathname = usePathname()
+
+  useEffect(() => {
+    if (!isAuthenticated) { router.replace("/auth/login"); return }
+    if (!canAccess("admin")) { router.replace("/workspace-select"); return }
+    if (activeWorkspace?.workspaceType !== "admin") { router.replace("/workspace-select"); return }
+  }, [isAuthenticated, activeWorkspace, canAccess, router])
+
+  useEffect(() => {
+    if (pathname) setLastVisitedPath(pathname)
+  }, [pathname, setLastVisitedPath])
+
+  if (!isAuthenticated || activeWorkspace?.workspaceType !== "admin") return null
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <WorkspaceTopbar breadcrumbs={breadcrumbs} />
+      <AdminSidebar />
+      <main className={cn("pt-16 transition-all duration-200", sidebarOpen ? "sm:pl-60" : "pl-0")}>
+        <div className="p-4 sm:p-6 max-w-7xl mx-auto">{children}</div>
+      </main>
+    </div>
+  )
+}
