@@ -42,6 +42,10 @@ Thumbs.db
 *.tsbuildinfo
 **/*.tsbuildinfo
 
-# Vercel
+# Vercel & Cloudflare
 .vercel
 **/.vercel
+.open-next/
+**/.open-next/
+.wrangler/
+**/.wrangler/
