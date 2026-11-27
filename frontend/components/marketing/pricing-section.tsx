@@ -94,7 +94,7 @@ export function PricingSection({
                   {tier.description}
                 </p>
                 <p className="mt-6 flex items-baseline gap-x-1">
-                  <span className="text-4xl font-bold tracking-tight text-gray-900 dark:text-white">
+                  <span className="text-3xl sm:text-4xl font-bold tracking-tight text-gray-900 dark:text-white">
                     {tier.price[frequency]}
                   </span>
                   <span className="text-sm font-semibold leading-6 text-gray-600 dark:text-gray-400">
