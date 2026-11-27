@@ -42,3 +42,12 @@ jobs:
         if: github.ref == 'refs/heads/main'
         working-directory: frontend
         run: npx wrangler deploy
+
+      - name: Install Backend Dependencies
+        working-directory: backend
+        run: npm ci || npm install
+
+      - name: Deploy Backend to Cloudflare Workers
+        if: github.ref == 'refs/heads/main'
+        working-directory: backend
+        run: npx wrangler deploy

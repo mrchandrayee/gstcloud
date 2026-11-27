@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "iapfsaigst-backend",
+  "account_id": "854686aff63e205e305986653554a48f",
+  "main": "src/index.ts",
+  "workers_dev": true,
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "gstapi.iapfsai.com",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "production",
+    "APP_NAME": "IAPFSAI GST Serverless Core"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "iapfsaigstdb",
+      "database_id": "d9dd2dd1-33bc-4cc4-b890-eb4de90aa71c"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "GST_VAULT",
+      "bucket_name": "iapfsaigst-vault"
+    }
+  ]
+}

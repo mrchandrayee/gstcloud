@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation"
 import {
   LayoutDashboard, FileText, FileMinus, FilePlus, FileX,
   Building2, Truck, BarChart3, Settings, Zap,
-  Users, CreditCard, Building,
+  Users, CreditCard, Building, Landmark,
 } from "lucide-react"
 
 const navGroups = [
@@ -29,6 +29,7 @@ const navGroups = [
   {
     title: "Tax Management",
     items: [
+      { label: "Bank-to-GST Returns", href: "/returns/bank-to-gst", icon: Landmark },
       { label: "My GSTINs", href: "/business/gstins", icon: Building2 },
     ],
   },

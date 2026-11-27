@@ -19,6 +19,7 @@ import {
   Activity,
   Webhook,
   FolderOpen,
+  Landmark,
 } from "lucide-react"
 
 const navigationGroups = [
@@ -32,6 +33,7 @@ const navigationGroups = [
     title: "GST & E-Invoice",
     items: [
       { name: "GSTIN Management", href: "/gstins", icon: FolderOpen },
+      { name: "Bank-to-GST Returns", href: "/returns/bank-to-gst", icon: Landmark },
       { name: "E-Invoices", href: "/invoices", icon: FileText },
       { name: "IRN Search", href: "/irn-search", icon: Search },
       { name: "E-Way Bills", href: "/eway-bills", icon: Truck },
