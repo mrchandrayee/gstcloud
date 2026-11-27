@@ -12,6 +12,12 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "routes": [
+    {
+      "pattern": "gst.iapfsai.com",
+      "custom_domain": true
+    }
+  ],
   "vars": {
     "ENVIRONMENT": "production"
   }
