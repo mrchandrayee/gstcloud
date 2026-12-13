@@ -586,9 +586,10 @@ app.post('/api/eway-bills', async (c) => {
       return c.json({success:false,error:'For road transport, provide a vehicle number or transporter ID.'},400);
     }
     const invoice=await c.env.DB.prepare(
-      "SELECT i.id,i.organization_id,i.invoice_number,i.invoice_date,i.status FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND i.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
-    ).bind(body.invoiceId,body.organizationId,auth.userId).first<{id:string;organization_id:string;invoice_number:string;invoice_date:string;status:string}>();
+      "SELECT i.id,i.organization_id,i.invoice_number,i.invoice_date,i.status,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND i.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
+    ).bind(body.invoiceId,body.organizationId,auth.userId).first<{id:string;organization_id:string;invoice_number:string;invoice_date:string;status:string;role:string;workspace_type:string}>();
     if(!invoice) return c.json({success:false,error:'Invoice not found in the selected organization.'},404);
+    if(invoice.workspace_type!=='business'||!['owner','admin','accountant'].includes(invoice.role))return c.json({success:false,error:'Business invoice permissions are required to create an E-Way Bill draft.'},403);
     if(invoice.status==='DRAFT') return c.json({success:false,error:'Issue the invoice record before creating an e-way bill draft.'},409);
     const timestamp=nowIso(),id=newId('ewb');
     await c.env.DB.prepare("INSERT INTO eway_bills (id,organization_id,invoice_id,document_number,document_date,supply_type,transport_mode,vehicle_number,transporter_id,transporter_name,distance_km,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
