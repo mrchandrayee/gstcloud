@@ -1,6 +1,6 @@
 "use client"
 import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useWorkspaceStore } from "@/lib/workspace-store"
 import { apiRequest, type ApiMeResponse } from "@/lib/api"
@@ -12,6 +12,8 @@ import { Eye, EyeOff, Zap, Shield, ArrowRight } from "lucide-react"
 
 export default function LoginPage() {
   const router = useRouter()
+  const params = useSearchParams()
+  const nextPath = params.get("next")
   const { login } = useWorkspaceStore()
 
   const [email, setEmail] = useState("")
@@ -44,7 +46,8 @@ export default function LoginPage() {
         })),
       })
       const memberships = session.memberships
-      if (memberships.length > 1) router.push("/workspace-select")
+      if (nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")) router.push(nextPath)
+      else if (memberships.length > 1) router.push("/workspace-select")
       else if (memberships.length === 1) router.push(`/${memberships[0].workspace_type}/dashboard`)
       else setError("Your account has no active workspace. Contact your organization administrator.")
     } catch (err) {
