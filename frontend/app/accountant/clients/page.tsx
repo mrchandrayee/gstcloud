@@ -17,6 +17,7 @@ export default function AccountantClientsPage(){
  const [clients,setClients]=useState<Client[]>([])
  const [loading,setLoading]=useState(true)
  const [error,setError]=useState("")
+ const [notice,setNotice]=useState("")
  const [revoking,setRevoking]=useState<string|null>(null),[resending,setResending]=useState<string|null>(null)
  const load=useCallback(async()=>{
   if(!organizationId)return
@@ -27,8 +28,8 @@ export default function AccountantClientsPage(){
  },[organizationId])
  useEffect(()=>{void load()},[load])
  const resend=async(id:string)=>{
-  setResending(id);setError("")
-  try{const result=await apiRequest<{success:true;message:string}>(`/api/accountant/clients/${id}/resend-invitation`,{method:"POST"});setError(result.message);await load()}
+  setResending(id);setError("");setNotice("")
+  try{const result=await apiRequest<{success:true;message:string}>(`/api/accountant/clients/${id}/resend-invitation`,{method:"POST"});setNotice(result.message);await load()}
   catch(err){setError(err instanceof Error?err.message:"Unable to resend invitation.")}
   finally{setResending(null)}
  }
@@ -42,7 +43,7 @@ export default function AccountantClientsPage(){
  return(
   <AccountantLayout breadcrumbs={[{label:"Dashboard",href:"/accountant/dashboard"},{label:"Clients"}]}>
    <PageHeader title="Client directory" subtitle="Manage real client records and consent-based access invitations." actions={<Link href="/accountant/clients/add"><Button size="sm"><Plus className="mr-1 h-4 w-4"/>Invite client</Button></Link>}/>
-   {error&&<Alert variant="error" className="mb-4">{error}</Alert>}
+   {error&&<Alert variant="error" className="mb-4">{error}</Alert>}{notice&&<Alert variant="info" className="mb-4">{notice}</Alert>}
    <Alert variant="info" className="mb-4">Clients are not granted access merely by adding their GSTIN. They must accept the email invitation while signed into the matching business workspace.</Alert>
    <div className="mb-4 flex justify-end"><Button size="sm" variant="outline" onClick={()=>void load()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4"/>Refresh</Button></div>
    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
