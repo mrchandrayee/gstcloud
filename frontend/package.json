@@ -8,7 +8,9 @@
     "build:worker": "next build --webpack && opennextjs-cloudflare build -s",
     "deploy": "next build --webpack && opennextjs-cloudflare build -s && wrangler deploy",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm run typecheck && npm run build"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.10",
