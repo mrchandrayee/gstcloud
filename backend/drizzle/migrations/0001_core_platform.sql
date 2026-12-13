@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   buyer_state_code TEXT,
   reverse_charge INTEGER NOT NULL DEFAULT 0,
   notes TEXT,
-  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','ISSUED','CANCELLED','IRN_PENDING','IRN_GENERATED','IRN_FAILED')),
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','ISSUED')),
   irn TEXT,
   ack_number TEXT,
   ack_date TEXT,
