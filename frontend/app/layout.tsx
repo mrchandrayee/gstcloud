@@ -3,6 +3,7 @@ import { Manrope } from "next/font/google"
 import "./globals.css"
 import { ToastProvider } from "@/components/ui/toast"
 import { Suspense } from "react"
+import { SessionBootstrap } from "@/components/auth/session-bootstrap"
 
 const manrope = Manrope({
   subsets: ["latin"],
@@ -30,6 +31,7 @@ export default function RootLayout({
     <html lang="en" data-scroll-behavior="smooth" className={manrope.variable}>
       <body className={`antialiased min-h-screen bg-slate-50 text-slate-900 ${manrope.className}`}>
         <ToastProvider>
+          <SessionBootstrap />
           <Suspense fallback={<div className="flex h-screen items-center justify-center">Loading...</div>}>
             {children}
           </Suspense>
