@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/feedback/alert"
 import { ArrowLeft, Mail } from "lucide-react"
+import { apiRequest } from "@/lib/api"
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("")
@@ -14,9 +15,15 @@ export default function ForgotPasswordPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
-    await new Promise((r) => setTimeout(r, 800))
-    setSubmitted(true)
-    setLoading(false)
+    try {
+      await apiRequest("/api/auth/forgot-password", { method: "POST", body: { email } })
+      setSubmitted(true)
+    } catch {
+      // Keep the response generic to avoid disclosing whether an account exists.
+      setSubmitted(true)
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
