@@ -954,7 +954,7 @@ app.get('/api/admin/users', async (c) => {
 
 app.patch('/api/admin/users/:id/status', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
-  const membership=await c.env.DB.prepare("SELECT role FROM memberships WHERE user_id=? AND workspace_type='admin' AND status='ACTIVE' LIMIT 1").bind(auth.userId).first<{role:string}>();
+  const membership=await c.env.DB.prepare("SELECT m.role FROM memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.workspace_type='admin' AND m.status='ACTIVE' AND o.status='ACTIVE' LIMIT 1").bind(auth.userId).first<{role:string}>();
   if(membership?.role!=='super_admin')return c.json({success:false,error:'Only a super administrator can change user status.'},403);
   if(id===auth.userId)return c.json({success:false,error:'You cannot suspend your own active administrator account.'},400);
   const body=await c.req.json<{status:'ACTIVE'|'SUSPENDED'}>();
@@ -997,7 +997,7 @@ app.get('/api/business/reports/summary', async (c) => {
   const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId || '').first();
   if(!access)return c.json({success:false,error:'Business workspace access required.'},403);
   const summary=await c.env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(cgst),0) AS cgst,COALESCE(SUM(sgst),0) AS sgst,COALESCE(SUM(igst),0) AS igst,COALESCE(SUM(cess),0) AS cess,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status='ISSUED'").bind(organizationId,from,to).first();
-  const monthly=await c.env.DB.prepare("SELECT substr(invoice_date,1,7) AS month,COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status IN ('ISSUED','IRN_PENDING','IRN_GENERATED') GROUP BY substr(invoice_date,1,7) ORDER BY month").bind(organizationId,from,to).all();
+  const monthly=await c.env.DB.prepare("SELECT substr(invoice_date,1,7) AS month,COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status='ISSUED' GROUP BY substr(invoice_date,1,7) ORDER BY month").bind(organizationId,from,to).all();
   return c.json({success:true,period:{from,to},summary:summary || {},monthly:monthly.results || []});
 });
 
@@ -1011,13 +1011,15 @@ app.post('/api/returns/drafts', async (c) => {
     if(!body.organizationId || !body.gstRegistrationId || !['GSTR1','GSTR3B'].includes(body.returnType) || !/^\d{6}$/.test(body.returnPeriod || '') || Number(body.returnPeriod.slice(4,6))<1 || Number(body.returnPeriod.slice(4,6))>12) {
       return c.json({success:false,error:'Select a GSTIN, return type and valid YYYYMM return period.'},400);
     }
-    const ownAccess=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type='business' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,body.organizationId).first();
-    let delegatedAccess=false;
-    if(!ownAccess && body.accountantClientId) {
+    let allowed=false;
+    if(body.accountantClientId) {
       const delegation=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND ac.client_organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE') AND m.user_id=? AND m.workspace_type='accountant' AND m.role IN ('owner','principal','senior_associate','associate') AND m.status='ACTIVE'").bind(body.accountantClientId,body.organizationId,auth.userId).first();
-      delegatedAccess=Boolean(delegation);
+      allowed=Boolean(delegation);
+    } else {
+      const ownAccess=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type='business' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,body.organizationId).first();
+      allowed=Boolean(ownAccess);
     }
-    if(!ownAccess && !delegatedAccess)return c.json({success:false,error:'You do not have an active business membership or accepted accountant delegation for this organization.'},403);
+    if(!allowed)return c.json({success:false,error:'You do not have the required business role or accepted accountant delegation for this organization.'},403);
     const gstin=await c.env.DB.prepare('SELECT id,gstin,state_code FROM gst_registrations WHERE id=? AND organization_id=?').bind(body.gstRegistrationId,body.organizationId).first<{id:string;gstin:string;state_code:string}>();
     if(!gstin)return c.json({success:false,error:'GSTIN registration not found in the selected organization.'},404);
     const year=Number(body.returnPeriod.slice(0,4)),month=Number(body.returnPeriod.slice(4,6));
@@ -1097,10 +1099,10 @@ app.get('/api/accountant/clients/:id/invoices', async (c) => {
 app.get('/api/returns/drafts', async (c) => {
   const auth=c.get('auth'),organizationId=c.req.query('organizationId'),period=c.req.query('returnPeriod'),accountantClientId=c.req.query('accountantClientId');
   if(!organizationId)return c.json({success:false,error:'organizationId is required.'},400);
-  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type IN ('business','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId).first();
-  let delegated=false;
-  if(!access && accountantClientId){const link=await c.env.DB.prepare("SELECT id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(accountantClientId,organizationId,auth.userId).first();delegated=Boolean(link)}
-  if(!access&&!delegated)return c.json({success:false,error:'Organization access required.'},403);
+  let allowed=false;
+  if(accountantClientId){const link=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND ac.client_organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE') AND m.user_id=? AND m.workspace_type='accountant' AND m.role IN ('owner','principal','senior_associate','associate') AND m.status='ACTIVE'").bind(accountantClientId,organizationId,auth.userId).first();allowed=Boolean(link)}
+  else {const own=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type='business' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId).first();allowed=Boolean(own)}
+  if(!allowed)return c.json({success:false,error:'Organization access required.'},403);
   const rows=await c.env.DB.prepare("SELECT rd.*,g.gstin FROM return_drafts rd JOIN gst_registrations g ON g.id=rd.gst_registration_id WHERE rd.organization_id=? AND (? IS NULL OR rd.return_period=?) AND (? IS NULL OR rd.accountant_client_id=?) ORDER BY rd.return_period DESC,rd.created_at DESC").bind(organizationId,period||null,period||null,accountantClientId||null,accountantClientId||null).all();
   return c.json({success:true,drafts:rows.results||[]});
 });
@@ -1109,9 +1111,10 @@ app.post('/api/returns/drafts/:id/submit', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
   const row=await c.env.DB.prepare("SELECT rd.id,rd.organization_id,rd.accountant_client_id FROM return_drafts rd WHERE rd.id=?").bind(id).first<{id:string;organization_id:string;accountant_client_id:string|null}>();
   if(!row)return c.json({success:false,error:'Return draft not found.'},404);
-  const own=await c.env.DB.prepare("SELECT id FROM memberships WHERE organization_id=? AND user_id=? AND status='ACTIVE' AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(row.organization_id,auth.userId).first();
-  let delegated=false;if(!own&&row.accountant_client_id){const link=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND m.user_id=? AND m.status='ACTIVE'").bind(row.accountant_client_id,row.organization_id,auth.userId).first();delegated=Boolean(link)}
-  if(!own&&!delegated)return c.json({success:false,error:'Return draft not found.'},404);
+  let allowed=false;
+  if(row.accountant_client_id){const link=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND ac.client_organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE') AND m.user_id=? AND m.workspace_type='accountant' AND m.role IN ('owner','principal','senior_associate','associate') AND m.status='ACTIVE'").bind(row.accountant_client_id,row.organization_id,auth.userId).first();allowed=Boolean(link)}
+  else {const own=await c.env.DB.prepare("SELECT id FROM memberships WHERE organization_id=? AND user_id=? AND status='ACTIVE' AND workspace_type='business' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(row.organization_id,auth.userId).first();allowed=Boolean(own)}
+  if(!allowed)return c.json({success:false,error:'Return draft not found.'},404);
   return c.json({success:false,code:'GSTN_FILING_NOT_CONFIGURED',error:'GSTN/GSP filing integration is not implemented. This draft has not been submitted and remains unchanged.'},503);
 });
 
