@@ -1,180 +1,24 @@
 "use client"
+
 import { create } from "zustand"
-import { persist } from "zustand/middleware"
-import {
-  AuthUser,
-  WorkspaceMembership,
-  WorkspaceContext,
-  WorkspaceType,
-  Organization,
-  Environment,
-  AccountantClient,
+import type {
+  AuthUser, WorkspaceMembership, WorkspaceContext, WorkspaceType,
+  Organization, Environment, AccountantClient,
 } from "@/types/workspace"
+import type { ApiMembership, ApiMeResponse } from "@/lib/api"
+import { apiRequest } from "@/lib/api"
 
-// ─── Mock data lives here for Phase 2A ─────────────────────────────────────
-
-export const MOCK_USER: AuthUser = {
-  id: "usr_001",
-  name: "Chandrayee Singh",
-  email: "chandrayee@acmetech.com",
-  mobile: "9876543210",
-  createdAt: "2024-01-01",
-  workspaceMemberships: [
-    {
-      id: "mem_001",
-      workspaceType: "business",
-      organizationId: "org_biz_001",
-      organizationName: "ACME Technologies Pvt Ltd",
-      role: "owner",
-      plan: "growth",
-      isActive: true,
-      joinedAt: "2024-01-01",
-    },
-    {
-      id: "mem_002",
-      workspaceType: "accountant",
-      organizationId: "org_acc_001",
-      organizationName: "Sharma & Associates",
-      role: "principal",
-      plan: "growth",
-      isActive: true,
-      joinedAt: "2024-01-01",
-    },
-    {
-      id: "mem_003",
-      workspaceType: "developer",
-      organizationId: "org_dev_001",
-      organizationName: "TechSoft ERP Integration",
-      role: "owner",
-      plan: "growth",
-      isActive: true,
-      joinedAt: "2024-01-01",
-    },
-  ],
-}
-
-export const MOCK_ORGANIZATIONS: Record<string, Organization> = {
-  org_biz_001: {
-    id: "org_biz_001",
-    name: "ACME Technologies Pvt Ltd",
-    legalName: "ACME Technologies Private Limited",
-    tradeName: "ACME Tech",
-    gstin: "27AABCU9603R1ZM",
-    state: "Maharashtra",
-    plan: "growth",
-    type: "business",
-    createdAt: "2024-01-01",
-    billingOwnerId: "usr_001",
-    gstinCount: 2,
-    gstinLimit: 25,
-    irnUsed: 847,
-    irnLimit: 10000,
-    seatCount: 3,
-    seatLimit: 5,
-  },
-  org_acc_001: {
-    id: "org_acc_001",
-    name: "Sharma & Associates",
-    legalName: "Sharma & Associates (CA Firm)",
-    plan: "growth",
-    type: "accountant",
-    state: "Maharashtra",
-    createdAt: "2023-06-01",
-    billingOwnerId: "usr_001",
-    gstinCount: 24,
-    gstinLimit: 25,
-    irnUsed: 1420,
-    irnLimit: 10000,
-    seatCount: 4,
-    seatLimit: 5,
-  },
-  org_dev_001: {
-    id: "org_dev_001",
-    name: "TechSoft ERP Integration",
-    plan: "growth",
-    type: "developer",
-    state: "Karnataka",
-    createdAt: "2023-11-01",
-    billingOwnerId: "usr_001",
-    gstinCount: 2,
-    gstinLimit: 25,
-    irnUsed: 1247,
-    irnLimit: 10000,
-    seatCount: 2,
-    seatLimit: 5,
-  },
-}
-
-export const MOCK_CLIENTS: AccountantClient[] = [
-  {
-    id: "client_001",
-    organizationId: "org_acc_001",
-    clientName: "ACME Technologies Pvt Ltd",
-    clientGstin: "27AABCU9603R1ZM",
-    clientEmail: "accounts@acmetech.com",
-    clientMobile: "9876543210",
-    clientState: "Maharashtra",
-    delegationStatus: "active",
-    gstinCount: 2,
-    invoicesThisMonth: 23,
-    lastActivity: "2024-01-15",
-    addedAt: "2023-06-01",
-  },
-  {
-    id: "client_002",
-    organizationId: "org_acc_001",
-    clientName: "Sunrise Traders Pvt Ltd",
-    clientGstin: "29AAFCD5862R1ZR",
-    clientEmail: "gst@sunrise.com",
-    clientMobile: "9123456789",
-    clientState: "Karnataka",
-    delegationStatus: "active",
-    gstinCount: 1,
-    invoicesThisMonth: 18,
-    lastActivity: "2024-01-14",
-    addedAt: "2023-07-15",
-  },
-  {
-    id: "client_003",
-    organizationId: "org_acc_001",
-    clientName: "Metro Retail Ltd",
-    clientGstin: "07AAGFF2194N1Z1",
-    clientEmail: "tax@metroretail.com",
-    clientState: "Delhi",
-    delegationStatus: "active",
-    gstinCount: 3,
-    invoicesThisMonth: 41,
-    lastActivity: "2024-01-13",
-    addedAt: "2023-08-10",
-  },
-  {
-    id: "client_004",
-    organizationId: "org_acc_001",
-    clientName: "Global Traders Pvt Ltd",
-    clientGstin: "24AABCG1234R1ZP",
-    clientEmail: "accounts@globaltraders.com",
-    clientState: "Gujarat",
-    delegationStatus: "pending",
-    gstinCount: 1,
-    invoicesThisMonth: 0,
-    addedAt: "2024-01-10",
-  },
-]
-
-// ─── Store definition ────────────────────────────────────────────────────────
+// Empty compatibility exports: demo fixtures were removed. Screens must load real API data.
+export const MOCK_ORGANIZATIONS: Record<string, Organization> = {}
+export const MOCK_CLIENTS: AccountantClient[] = []
 
 interface WorkspaceStore {
-  // Auth
   isAuthenticated: boolean
+  isHydrated: boolean
   user: AuthUser | null
-
-  // Active workspace context
   activeWorkspace: WorkspaceContext | null
-
-  // Sidebar state
   sidebarOpen: boolean
-
-  // Actions
+  hydrateFromServer: (payload: ApiMeResponse | null) => void
   login: (user: AuthUser, targetWorkspace?: WorkspaceType) => void
   logout: () => void
   switchWorkspace: (membership: WorkspaceMembership) => void
@@ -184,152 +28,120 @@ interface WorkspaceStore {
   toggleSidebar: () => void
   setSidebarOpen: (open: boolean) => void
   setLastVisitedPath: (path: string) => void
-
-  // Derived
   getMemberships: () => WorkspaceMembership[]
   getActiveOrg: () => Organization | null
   hasMultipleWorkspaces: () => boolean
   canAccess: (workspaceType: WorkspaceType) => boolean
 }
 
-function buildContext(
-  membership: WorkspaceMembership,
-  environment: Environment = "sandbox",
-  clientId?: string,
-  clientName?: string,
-  clientGstin?: string
-): WorkspaceContext {
+function mapMembership(row: ApiMembership): WorkspaceMembership {
   return {
-    workspaceType: membership.workspaceType,
-    membership,
-    organization: MOCK_ORGANIZATIONS[membership.organizationId] ?? {
-      id: membership.organizationId,
-      name: membership.organizationName,
-      plan: membership.plan,
-      type: membership.workspaceType,
-      createdAt: membership.joinedAt,
-      billingOwnerId: "usr_001",
-      gstinCount: 0,
-      gstinLimit: 1,
-      irnUsed: 0,
-      irnLimit: 100,
-      seatCount: 1,
-      seatLimit: 1,
-    },
-    environment,
-    activeClientId: clientId,
-    activeClientName: clientName,
-    activeClientGstin: clientGstin,
+    id: row.membership_id,
+    workspaceType: row.workspace_type,
+    organizationId: row.organization_id,
+    organizationName: row.organization_name,
+    role: row.role,
+    plan: row.plan,
+    isActive: true,
+    joinedAt: row.created_at,
   }
 }
 
-export const useWorkspaceStore = create<WorkspaceStore>()(
-  persist(
-    (set, get) => ({
-      isAuthenticated: false,
-      user: null,
-      activeWorkspace: null,
-      sidebarOpen: true,
+function buildContext(membership: WorkspaceMembership, environment: Environment = "sandbox"): WorkspaceContext {
+  return {
+    workspaceType: membership.workspaceType,
+    membership,
+    organization: {
+      id: membership.organizationId,
+      name: membership.organizationName,
+      legalName: membership.organizationName,
+      plan: membership.plan,
+      type: membership.workspaceType,
+      createdAt: membership.joinedAt,
+      billingOwnerId: "",
+      gstinCount: 0,
+      gstinLimit: 0,
+      irnUsed: 0,
+      irnLimit: 0,
+      seatCount: 0,
+      seatLimit: 0,
+    },
+    environment,
+  }
+}
 
-      login: (user, targetWorkspace) => {
-        const memberships = user.workspaceMemberships.filter((m) => m.isActive)
-        let membership: WorkspaceMembership | undefined
+function chooseMembership(memberships: WorkspaceMembership[], target?: WorkspaceType) {
+  return (target ? memberships.find((item) => item.workspaceType === target) : undefined) || memberships[0]
+}
 
-        if (targetWorkspace) {
-          membership = memberships.find((m) => m.workspaceType === targetWorkspace)
-        }
+export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
+  isAuthenticated: false,
+  isHydrated: false,
+  user: null,
+  activeWorkspace: null,
+  sidebarOpen: true,
 
-        if (!membership && user.lastVisited) {
-          membership = memberships.find((m) => m.workspaceType === user.lastVisited?.workspace)
-        }
-
-        if (!membership && memberships.length > 0) {
-          membership = memberships[0]
-        }
-
-        set({
-          isAuthenticated: true,
-          user,
-          activeWorkspace: membership ? buildContext(membership) : null,
-        })
-      },
-
-      logout: () =>
-        set({ isAuthenticated: false, user: null, activeWorkspace: null }),
-
-      switchWorkspace: (membership) => {
-        const current = get().activeWorkspace
-        set({
-          activeWorkspace: buildContext(
-            membership,
-            current?.environment ?? "sandbox"
-          ),
-        })
-      },
-
-      setEnvironment: (env) => {
-        const ws = get().activeWorkspace
-        if (!ws) return
-        set({ activeWorkspace: { ...ws, environment: env } })
-      },
-
-      setActiveClient: (clientId, clientName, clientGstin) => {
-        const ws = get().activeWorkspace
-        if (!ws) return
-        set({
-          activeWorkspace: {
-            ...ws,
-            activeClientId: clientId,
-            activeClientName: clientName,
-            activeClientGstin: clientGstin,
-          },
-        })
-      },
-
-      clearActiveClient: () => {
-        const ws = get().activeWorkspace
-        if (!ws) return
-        set({
-          activeWorkspace: {
-            ...ws,
-            activeClientId: undefined,
-            activeClientName: undefined,
-            activeClientGstin: undefined,
-          },
-        })
-      },
-
-      toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-      setSidebarOpen: (open) => set({ sidebarOpen: open }),
-
-      setLastVisitedPath: (path) => {
-        const ws = get().activeWorkspace
-        const user = get().user
-        if (!ws || !user) return
-        const updated = {
-          ...user,
-          lastVisited: { workspace: ws.workspaceType, path },
-        }
-        set({ user: updated })
-      },
-
-      getMemberships: () => get().user?.workspaceMemberships.filter((m) => m.isActive) ?? [],
-      getActiveOrg: () => {
-        const ws = get().activeWorkspace
-        if (!ws) return null
-        return MOCK_ORGANIZATIONS[ws.organization.id] ?? ws.organization
-      },
-      hasMultipleWorkspaces: () => (get().user?.workspaceMemberships.filter((m) => m.isActive).length ?? 0) > 1,
-      canAccess: (wt) => get().user?.workspaceMemberships.some((m) => m.workspaceType === wt && m.isActive) ?? false,
-    }),
-    {
-      name: "iapfsai-workspace",
-      partialize: (s) => ({
-        isAuthenticated: s.isAuthenticated,
-        user: s.user,
-        activeWorkspace: s.activeWorkspace,
-        sidebarOpen: s.sidebarOpen,
-      }),
+  hydrateFromServer: (payload) => {
+    if (!payload?.user) {
+      set({ isAuthenticated: false, isHydrated: true, user: null, activeWorkspace: null })
+      return
     }
-  )
-)
+    const memberships = payload.memberships.map(mapMembership)
+    const user: AuthUser = {
+      id: payload.user.id,
+      name: payload.user.full_name,
+      email: payload.user.email,
+      mobile: payload.user.mobile,
+      createdAt: payload.user.created_at,
+      workspaceMemberships: memberships,
+    }
+    const membership = chooseMembership(memberships)
+    set({
+      isAuthenticated: true,
+      isHydrated: true,
+      user,
+      activeWorkspace: membership ? buildContext(membership) : null,
+    })
+  },
+
+  login: (user, targetWorkspace) => {
+    const memberships = user.workspaceMemberships.filter((membership) => membership.isActive)
+    const membership = chooseMembership(memberships, targetWorkspace)
+    set({ isAuthenticated: true, isHydrated: true, user, activeWorkspace: membership ? buildContext(membership) : null })
+  },
+
+  logout: () => {
+    void apiRequest<{ success: true }>("/api/auth/logout", { method: "POST" }).catch(() => undefined)
+    set({ isAuthenticated: false, isHydrated: true, user: null, activeWorkspace: null })
+  },
+
+  switchWorkspace: (membership) => {
+    const current = get().activeWorkspace
+    set({ activeWorkspace: buildContext(membership, current?.environment ?? "sandbox") })
+  },
+  setEnvironment: (environment) => {
+    const current = get().activeWorkspace
+    if (current) set({ activeWorkspace: { ...current, environment } })
+  },
+  setActiveClient: (activeClientId, activeClientName, activeClientGstin) => {
+    const current = get().activeWorkspace
+    if (current) set({ activeWorkspace: { ...current, activeClientId, activeClientName, activeClientGstin } })
+  },
+  clearActiveClient: () => {
+    const current = get().activeWorkspace
+    if (current) set({ activeWorkspace: { ...current, activeClientId: undefined, activeClientName: undefined, activeClientGstin: undefined } })
+  },
+  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+  setLastVisitedPath: (path) => {
+    const current = get().activeWorkspace
+    if (current) {
+      const membership = { ...current.membership, lastVisitedPath: path }
+      set({ activeWorkspace: { ...current, membership } })
+    }
+  },
+  getMemberships: () => get().user?.workspaceMemberships.filter((membership) => membership.isActive) ?? [],
+  getActiveOrg: () => get().activeWorkspace?.organization ?? null,
+  hasMultipleWorkspaces: () => get().getMemberships().length > 1,
+  canAccess: (workspaceType) => get().user?.workspaceMemberships.some((membership) => membership.workspaceType === workspaceType && membership.isActive) ?? false,
+}))
