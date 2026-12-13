@@ -30,7 +30,7 @@ export function BusinessLayout({ children, breadcrumbs }: BusinessLayoutProps) {
       router.replace("/workspace-select")
       return
     }
-  }, [isAuthenticated, activeWorkspace, canAccess, router])
+  }, [isAuthenticated, isHydrated, activeWorkspace, canAccess, router])
 
   useEffect(() => {
     if (pathname) setLastVisitedPath(pathname)
