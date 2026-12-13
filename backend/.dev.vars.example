@@ -1,4 +1,7 @@
 # Local Wrangler variables only. Never put secrets in this file.
 ENVIRONMENT=development
 APP_NAME=IAPFSAI GST Serverless Core
+APP_BASE_URL=http://localhost:3000
 ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+# Configure real secrets locally with: wrangler secret put RESEND_API_KEY
+# Configure ADMIN_BOOTSTRAP_TOKEN with: wrangler secret put ADMIN_BOOTSTRAP_TOKEN
