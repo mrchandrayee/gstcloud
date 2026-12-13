@@ -10,8 +10,9 @@ import { Alert } from "@/components/feedback/alert"
 import { apiRequest } from "@/lib/api"
 import { useWorkspaceStore } from "@/lib/workspace-store"
 import { Save } from "lucide-react"
+import { GST_STATES } from "@/lib/gst-reference"
 
-const states=[{value:"01",label:"Jammu and Kashmir"},{value:"02",label:"Himachal Pradesh"},{value:"03",label:"Punjab"},{value:"04",label:"Chandigarh"},{value:"05",label:"Uttarakhand"},{value:"06",label:"Haryana"},{value:"07",label:"Delhi"},{value:"08",label:"Rajasthan"},{value:"09",label:"Uttar Pradesh"},{value:"10",label:"Bihar"},{value:"19",label:"West Bengal"},{value:"20",label:"Jharkhand"},{value:"21",label:"Odisha"},{value:"22",label:"Chhattisgarh"},{value:"23",label:"Madhya Pradesh"},{value:"24",label:"Gujarat"},{value:"27",label:"Maharashtra"},{value:"29",label:"Karnataka"},{value:"30",label:"Goa"},{value:"32",label:"Kerala"},{value:"33",label:"Tamil Nadu"},{value:"36",label:"Telangana"},{value:"37",label:"Andhra Pradesh"}]
+const states=GST_STATES
 type Organization={id:string;name:string;legal_name:string;state_code:string}
 export default function CompanySettingsPage(){
  const organizationId=useWorkspaceStore((state)=>state.activeWorkspace?.membership.organizationId)
