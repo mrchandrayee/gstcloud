@@ -822,7 +822,7 @@ app.post('/api/developer/credentials', async (c) => {
 
 app.delete('/api/developer/credentials/:id', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
-  const row=await c.env.DB.prepare("SELECT ac.id,ac.organization_id FROM api_credentials ac JOIN memberships m ON m.organization_id=ac.organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND m.user_id=? AND m.workspace_type='developer' AND m.status='ACTIVE'").bind(id,auth.userId).first<{id:string;organization_id:string}>();
+  const row=await c.env.DB.prepare("SELECT ac.id,ac.organization_id FROM api_credentials ac JOIN memberships m ON m.organization_id=ac.organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND m.user_id=? AND m.workspace_type='developer' AND m.role IN ('owner','developer') AND m.status='ACTIVE'").bind(id,auth.userId).first<{id:string;organization_id:string}>();
   if(!row)return c.json({success:false,error:'API credential not found.'},404);
   await c.env.DB.prepare("UPDATE api_credentials SET status='REVOKED',revoked_at=? WHERE id=?").bind(nowIso(),id).run();
   await writeAudit(c.env.DB,{organizationId:row.organization_id,userId:auth.userId,action:'API_CREDENTIAL_REVOKED',entityType:'api_credential',entityId:id});
