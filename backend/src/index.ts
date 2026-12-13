@@ -676,6 +676,7 @@ app.post('/api/accountant/clients/:id/resend-invitation', async (c) => {
   const status=await c.env.DB.prepare("SELECT status FROM accountant_clients WHERE id=?").bind(id).first<{status:string}>();
   if(status?.status!=='INVITED')return c.json({success:false,error:'Only pending client invitations can be resent.'},409);
   const token=createOpaqueToken(),timestamp=nowIso(),expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
+  await c.env.DB.prepare('UPDATE client_invitations SET accepted_at=? WHERE client_id=? AND accepted_at IS NULL').bind(timestamp,id).run();
   await c.env.DB.prepare("INSERT INTO client_invitations (id,client_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)").bind(newId('cinv'),id,await sha256(token),expiresAt,timestamp).run();
   const base=(c.env.APP_BASE_URL||'https://gst.iapfsai.com').replace(/\/$/,'');
   const url=`${base}/invitations/accept?token=${encodeURIComponent(token)}`;
