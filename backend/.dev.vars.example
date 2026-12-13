@@ -1,0 +1,4 @@
+# Local Wrangler variables only. Never put secrets in this file.
+ENVIRONMENT=development
+APP_NAME=IAPFSAI GST Serverless Core
+ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
