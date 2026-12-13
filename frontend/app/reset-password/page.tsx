@@ -1,134 +1,25 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { Lock, Eye, EyeOff, CheckCircle2, ArrowRight } from "lucide-react"
+import { useRouter,useSearchParams } from "next/navigation"
+import { apiRequest } from "@/lib/api"
 import { Button } from "@/components/ui/button"
-import { useToast } from "@/components/ui/toast"
+import { Alert } from "@/components/feedback/alert"
+import { Input } from "@/components/ui/input"
+import { Lock } from "lucide-react"
 
-export default function ResetPasswordPage() {
-  const router = useRouter()
-  const { toast, success, error: toastError, warning, info } = useToast()
-
-  const [password, setPassword] = useState("")
-  const [confirmPassword, setConfirmPassword] = useState("")
-  const [showPassword, setShowPassword] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState("")
-
-  const getStrength = (pwd: string) => {
-    let s = 0
-    if (pwd.length >= 8) s++
-    if (/[A-Z]/.test(pwd)) s++
-    if (/[0-9]/.test(pwd)) s++
-    if (/[^A-Za-z0-9]/.test(pwd)) s++
-    return s
-  }
-  const strength = getStrength(password)
-
-  const handleReset = (e: React.FormEvent) => {
-    e.preventDefault()
-    setError("")
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.")
-      return
-    }
-    if (strength < 2) {
-      setError("Password does not meet enterprise complexity requirements.")
-      return
-    }
-
-    setLoading(true)
-    setTimeout(() => {
-      setLoading(false)
-      toast("success", "Password Reset", "Your password has been changed. Please log in.")
-      router.push("/login")
-    }, 800)
-  }
-
-  return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-8">
-        <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center mb-4">
-          <Lock className="w-6 h-6" />
-        </div>
-        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Create New Password</h2>
-        <p className="text-sm text-slate-600 mt-1 mb-6">
-          Your new password must be distinct from previous security credentials.
-        </p>
-
-        {error && (
-          <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleReset} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-              New Password
-            </label>
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className="w-full pl-3 pr-10 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-              Confirm New Password
-            </label>
-            <input
-              type={showPassword ? "text" : "password"}
-              required
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="••••••••••••"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-
-          {password && (
-            <div>
-              <div className="flex gap-1.5 mb-1.5">
-                {[1, 2, 3, 4].map((l) => (
-                  <div
-                    key={l}
-                    className={`h-1.5 flex-1 rounded-full ${
-                      strength >= l ? (strength >= 3 ? "bg-emerald-500" : "bg-amber-500") : "bg-slate-200"
-                    }`}
-                  />
-                ))}
-              </div>
-              <p className="text-xs text-slate-500">
-                {strength >= 3 ? "Strong password" : "Add symbols, digits, and capital letters"}
-              </p>
-            </div>
-          )}
-
-          <Button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg"
-          >
-            {loading ? "Updating password..." : "Update Password & Log In"}
-          </Button>
-        </form>
-      </div>
-    </div>
-  )
+export default function ResetPasswordPage(){
+ const router=useRouter(),params=useSearchParams(),token=params.get("token")||""
+ const [password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[loading,setLoading]=useState(false),[error,setError]=useState("")
+ const submit=async(event:React.FormEvent)=>{
+  event.preventDefault();setError("")
+  if(!token){setError("Reset token is missing. Request a new password reset link.");return}
+  if(password.length<12){setError("Password must contain at least 12 characters.");return}
+  if(password!==confirm){setError("Passwords do not match.");return}
+  setLoading(true)
+  try{await apiRequest("/api/auth/reset-password",{method:"POST",body:{token,password}});router.replace("/auth/login?passwordReset=1")}
+  catch(err){setError(err instanceof Error?err.message:"Unable to reset password.")}
+  finally{setLoading(false)}
+ }
+ return <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6"><div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><Lock className="h-6 w-6"/></div><h1 className="mt-4 text-2xl font-bold">Create a new password</h1><p className="mt-2 text-sm text-gray-500">Use at least 12 characters. Reset links are single-use and expire after one hour.</p>{error&&<Alert variant="error" className="mt-4">{error}</Alert>}<form onSubmit={submit} className="mt-5 space-y-4"><Input label="New password" type="password" required minLength={12} value={password} onChange={(e)=>setPassword(e.target.value)} autoComplete="new-password"/><Input label="Confirm password" type="password" required minLength={12} value={confirm} onChange={(e)=>setConfirm(e.target.value)} autoComplete="new-password"/><Button type="submit" className="w-full" loading={loading}>Update password</Button></form></div></main>
 }
