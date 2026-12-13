@@ -325,7 +325,7 @@ const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 
 async function sendAuthLink(c: Parameters<MiddlewareHandler<AppEnv>>[0], email: string, token: string, purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD') {
   const baseUrl = (c.env.APP_BASE_URL || 'https://gst.iapfsai.com').replace(/\/$/, '');
-  const path = purpose === 'VERIFY_EMAIL' ? '/auth/verify-email' : '/auth/reset-password';
+  const path = purpose === 'VERIFY_EMAIL' ? '/auth/verify-email' : '/reset-password';
   const url = \`\${baseUrl}\${path}?token=\${encodeURIComponent(token)}\`;
   const title = purpose === 'VERIFY_EMAIL' ? 'Verify your IAPFSAI GST Cloud email' : 'Reset your IAPFSAI GST Cloud password';
   const message = purpose === 'VERIFY_EMAIL' ? 'Confirm your email address to activate your account.' : 'Use this secure, single-use link to reset your password.';
