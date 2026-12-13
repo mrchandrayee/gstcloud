@@ -688,6 +688,55 @@ app.delete('/api/invoices/:id', async (c) => {
   return c.json({success:true,message:'Draft invoice deleted.'});
 });
 
+
+app.get('/api/eway-bills', async (c) => {
+  const auth=c.get('auth'), organizationId=c.req.query('organizationId');
+  const rows=await c.env.DB.prepare(
+    "SELECT e.* FROM eway_bills e JOIN memberships m ON m.organization_id=e.organization_id WHERE m.user_id=? AND m.status='ACTIVE' AND (? IS NULL OR e.organization_id=?) ORDER BY e.created_at DESC LIMIT 500"
+  ).bind(auth.userId,organizationId || null,organizationId || null).all();
+  return c.json({success:true,ewayBills:rows.results || []});
+});
+
+app.post('/api/eway-bills', async (c) => {
+  try {
+    const auth=c.get('auth');
+    const body=await c.req.json<{organizationId:string;invoiceId:string;supplyType:'OUTWARD'|'INWARD';transportMode:'ROAD'|'RAIL'|'AIR'|'SHIP';vehicleNumber?:string;transporterId?:string;transporterName?:string;distanceKm:number}>();
+    const distance=Number(body.distanceKm);
+    if(!body.organizationId || !body.invoiceId || !['OUTWARD','INWARD'].includes(body.supplyType) || !['ROAD','RAIL','AIR','SHIP'].includes(body.transportMode) || !Number.isInteger(distance) || distance<1 || distance>10000) {
+      return c.json({success:false,error:'Provide valid invoice, supply type, transport mode and distance.'},400);
+    }
+    if(body.transportMode==='ROAD' && !String(body.vehicleNumber || '').trim() && !String(body.transporterId || '').trim()) {
+      return c.json({success:false,error:'For road transport, provide a vehicle number or transporter ID.'},400);
+    }
+    const invoice=await c.env.DB.prepare(
+      "SELECT i.id,i.organization_id,i.invoice_number,i.invoice_date,i.status FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND i.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
+    ).bind(body.invoiceId,body.organizationId,auth.userId).first<{id:string;organization_id:string;invoice_number:string;invoice_date:string;status:string}>();
+    if(!invoice) return c.json({success:false,error:'Invoice not found in the selected organization.'},404);
+    if(invoice.status==='DRAFT') return c.json({success:false,error:'Issue the invoice record before creating an e-way bill draft.'},409);
+    const timestamp=nowIso(),id=newId('ewb');
+    await c.env.DB.prepare("INSERT INTO eway_bills (id,organization_id,invoice_id,document_number,document_date,supply_type,transport_mode,vehicle_number,transporter_id,transporter_name,distance_km,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,body.organizationId,body.invoiceId,invoice.invoice_number,invoice.invoice_date,body.supplyType,body.transportMode,body.vehicleNumber?.trim() || null,body.transporterId?.trim() || null,body.transporterName?.trim() || null,distance,'DRAFT',auth.userId,timestamp,timestamp).run();
+    await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'EWAY_BILL_DRAFT_CREATED',entityType:'eway_bill',entityId:id});
+    return c.json({success:true,ewayBill:{id,status:'DRAFT',documentNumber:invoice.invoice_number,distanceKm:distance},message:'E-way Bill draft saved. No NIC portal submission has been made.'},201);
+  } catch(err) {
+    return c.json({success:false,error:err instanceof Error?err.message:'Unable to save e-way bill draft.'},400);
+  }
+});
+
+app.post('/api/eway-bills/:id/generate', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT e.id FROM eway_bills e JOIN memberships m ON m.organization_id=e.organization_id WHERE e.id=? AND m.user_id=? AND m.status='ACTIVE'").bind(id,auth.userId).first();
+  if(!row)return c.json({success:false,error:'E-way Bill draft not found.'},404);
+  return c.json({success:false,code:'NIC_PROVIDER_NOT_CONFIGURED',error:'E-way Bill generation is disabled until an approved NIC/GSP adapter, credentials and environment are configured. The draft remains saved.'},503);
+});
+
+app.post('/api/eway-bills/:id/cancel', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT e.id FROM eway_bills e JOIN memberships m ON m.organization_id=e.organization_id WHERE e.id=? AND m.user_id=? AND m.status='ACTIVE'").bind(id,auth.userId).first();
+  if(!row)return c.json({success:false,error:'E-way Bill not found.'},404);
+  return c.json({success:false,code:'NIC_PROVIDER_NOT_CONFIGURED',error:'Cancellation requires a live NIC/GSP integration. No cancellation request was sent.'},503);
+});
+
 app.get('/api/integrations/status', (c) => c.json({
   success:true,
   integrations:{
