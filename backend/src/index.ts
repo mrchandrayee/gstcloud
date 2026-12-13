@@ -957,6 +957,8 @@ app.patch('/api/admin/users/:id/status', async (c) => {
   const membership=await c.env.DB.prepare("SELECT m.role FROM memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.workspace_type='admin' AND m.status='ACTIVE' AND o.status='ACTIVE' LIMIT 1").bind(auth.userId).first<{role:string}>();
   if(membership?.role!=='super_admin')return c.json({success:false,error:'Only a super administrator can change user status.'},403);
   if(id===auth.userId)return c.json({success:false,error:'You cannot suspend your own active administrator account.'},400);
+  const targetAdmin=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND workspace_type='admin' AND role='super_admin' AND status='ACTIVE'").bind(id).first();
+  if(targetAdmin)return c.json({success:false,error:'A platform super administrator cannot be suspended through user management.'},403);
   const body=await c.req.json<{status:'ACTIVE'|'SUSPENDED'}>();
   if(!['ACTIVE','SUSPENDED'].includes(body.status))return c.json({success:false,error:'Invalid user status.'},400);
   const result=await c.env.DB.prepare('UPDATE users SET status=?,updated_at=? WHERE id=?').bind(body.status,nowIso(),id).run();
