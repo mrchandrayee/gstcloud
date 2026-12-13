@@ -397,11 +397,21 @@ app.post('/api/auth/login', async (c) => {
     const body = await c.req.json<{ email: string; password: string }>();
     const email = String(body.email || '').trim().toLowerCase();
     if (!emailPattern.test(email) || typeof body.password !== 'string' || !body.password) return c.json({ success: false, error: 'Enter a valid email and password.' }, 400);
+    const ip=c.req.header('CF-Connecting-IP') || 'unknown';
+    const timestamp=nowIso();
+    const attempt=await c.env.DB.prepare('SELECT attempts,window_started_at,locked_until FROM auth_login_attempts WHERE email=? COLLATE NOCASE AND ip_address=?').bind(email,ip).first<{attempts:number;window_started_at:string;locked_until:string|null}>();
+    if(attempt?.locked_until && attempt.locked_until>timestamp)return c.json({success:false,code:'LOGIN_RATE_LIMITED',error:'Too many unsuccessful attempts. Try again after the temporary lock expires.'},429);
+    const windowExpired=!attempt || new Date(attempt.window_started_at).getTime()<Date.now()-15*60*1000;
     const user = await c.env.DB.prepare("SELECT id,email,full_name,password_hash,email_verified_at,status FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
       .bind(email).first<{id:string;email:string;full_name:string;password_hash:string;email_verified_at:string|null;status:string}>();
     if (!user || user.status !== 'ACTIVE' || !(await verifyPassword(body.password,user.password_hash))) {
+      const nextAttempts=windowExpired?1:(attempt?.attempts||0)+1;
+      const lockedUntil=nextAttempts>=5?new Date(Date.now()+15*60*1000).toISOString():null;
+      await c.env.DB.prepare('INSERT INTO auth_login_attempts (email,ip_address,attempts,window_started_at,locked_until,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(email,ip_address) DO UPDATE SET attempts=excluded.attempts,window_started_at=excluded.window_started_at,locked_until=excluded.locked_until,updated_at=excluded.updated_at')
+        .bind(email,ip,nextAttempts,windowExpired?timestamp:attempt!.window_started_at,lockedUntil,timestamp).run();
       return c.json({ success: false, error: 'Email or password is incorrect.' }, 401);
     }
+    await c.env.DB.prepare('DELETE FROM auth_login_attempts WHERE email=? COLLATE NOCASE AND ip_address=?').bind(email,ip).run();
     if (!user.email_verified_at) return c.json({ success: false, code: 'EMAIL_NOT_VERIFIED', error: 'Verify your email address before signing in.' }, 403);
     const rawToken = createOpaqueToken();
     const timestamp = nowIso();
