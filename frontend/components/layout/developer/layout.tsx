@@ -15,7 +15,7 @@ export function DeveloperLayout({ children, breadcrumbs }: { children: React.Rea
     if (isHydrated && !isAuthenticated) { router.replace("/auth/login"); return }
     if (isHydrated && isAuthenticated && !canAccess("developer")) { router.replace("/workspace-select"); return }
     if (isHydrated && isAuthenticated && activeWorkspace?.workspaceType !== "developer") { router.replace("/workspace-select"); return }
-  }, [isAuthenticated, activeWorkspace, canAccess, router])
+  }, [isAuthenticated, isHydrated, activeWorkspace, canAccess, router])
 
   useEffect(() => {
     if (pathname) setLastVisitedPath(pathname)
