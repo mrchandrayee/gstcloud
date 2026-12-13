@@ -13,20 +13,20 @@ interface BusinessLayoutProps {
 }
 
 export function BusinessLayout({ children, breadcrumbs }: BusinessLayoutProps) {
-  const { isAuthenticated, activeWorkspace, canAccess, sidebarOpen, setLastVisitedPath } = useWorkspaceStore()
+  const { isAuthenticated, isHydrated, activeWorkspace, canAccess, sidebarOpen, setLastVisitedPath } = useWorkspaceStore()
   const router = useRouter()
   const pathname = usePathname()
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (isHydrated && !isAuthenticated) {
       router.replace("/auth/login")
       return
     }
-    if (!canAccess("business")) {
+    if (isHydrated && isAuthenticated && !canAccess("business")) {
       router.replace("/workspace-select")
       return
     }
-    if (activeWorkspace?.workspaceType !== "business") {
+    if (isHydrated && isAuthenticated && activeWorkspace?.workspaceType !== "business") {
       router.replace("/workspace-select")
       return
     }
@@ -36,7 +36,7 @@ export function BusinessLayout({ children, breadcrumbs }: BusinessLayoutProps) {
     if (pathname) setLastVisitedPath(pathname)
   }, [pathname, setLastVisitedPath])
 
-  if (!isAuthenticated || activeWorkspace?.workspaceType !== "business") return null
+  if (!isHydrated || !isAuthenticated || activeWorkspace?.workspaceType !== "business") return null
 
   return (
     <div className="min-h-screen bg-gray-50">
