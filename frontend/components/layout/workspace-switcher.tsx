@@ -11,7 +11,6 @@ const wsConfig:Record<WorkspaceType,{icon:React.ElementType;color:string;label:s
  accountant:{icon:Users,color:"text-green-600 bg-green-50",label:"Accountant",defaultPath:"/accountant/dashboard"},
  developer:{icon:Code,color:"text-purple-600 bg-purple-50",label:"Developer",defaultPath:"/developer/dashboard"},
  admin:{icon:Shield,color:"text-slate-600 bg-slate-100",label:"Admin",defaultPath:"/admin/dashboard"},
- partner:{icon:Building2,color:"text-indigo-600 bg-indigo-50",label:"Partner",defaultPath:"/workspace-select"},
 }
 const planLabels:Record<string,string>={free:"Free",starter:"Starter",growth:"Growth",enterprise:"Enterprise"}
 export function WorkspaceSwitcher({collapsed}:{collapsed?:boolean}){
