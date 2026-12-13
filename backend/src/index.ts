@@ -533,6 +533,72 @@ app.get('/api/organizations', async (c) => {
 });
 
 
+
+app.get('/api/organizations/:id/members', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE organization_id=? AND user_id=? AND status='ACTIVE'").bind(id,auth.userId).first();
+  if(!access)return c.json({success:false,error:'Organization access required.'},403);
+  const rows=await c.env.DB.prepare("SELECT m.id AS membership_id,m.role,m.status,m.created_at,u.id AS user_id,u.full_name,u.email,u.mobile FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY m.created_at").bind(id).all();
+  const invitations=await c.env.DB.prepare("SELECT id,email,role,status,expires_at,created_at FROM organization_invitations WHERE organization_id=? AND status='INVITED' ORDER BY created_at DESC").bind(id).all();
+  return c.json({success:true,members:rows.results||[],invitations:invitations.results||[]});
+});
+
+app.post('/api/organizations/:id/invitations', async (c) => {
+  try {
+    const auth=c.get('auth'),organizationId=c.req.param('id');
+    const body=await c.req.json<{email:string;role:string}>();
+    const email=String(body.email||'').trim().toLowerCase(),role=String(body.role||'');
+    if(!emailPattern.test(email)||email.length>254)return c.json({success:false,error:'Enter a valid email address.'},400);
+    const org=await c.env.DB.prepare("SELECT o.workspace_type,m.role AS inviter_role FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE o.id=? AND m.user_id=? AND m.status='ACTIVE' AND o.status='ACTIVE' LIMIT 1").bind(organizationId,auth.userId).first<{workspace_type:string;inviter_role:string}>();
+    if(!org)return c.json({success:false,error:'Organization access required.'},403);
+    if(!['owner','admin','principal','super_admin'].includes(org.inviter_role))return c.json({success:false,error:'Only organization owners or administrators can invite members.'},403);
+    const roles:Record<string,string[]>={business:['admin','accountant','viewer'],accountant:['senior_associate','associate','viewer'],developer:['developer','viewer'],admin:['operations','support','finance']};
+    if(!(roles[org.workspace_type]||[]).includes(role))return c.json({success:false,error:'The selected role is not available in this workspace.'},400);
+    const existing=await c.env.DB.prepare("SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? AND u.email=? COLLATE NOCASE AND m.status='ACTIVE'").bind(organizationId,email).first();
+    if(existing)return c.json({success:false,error:'This email already has active membership in the organization.'},409);
+    const token=createOpaqueToken(),id=newId('oinv'),timestamp=nowIso(),expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
+    await c.env.DB.prepare("INSERT INTO organization_invitations (id,organization_id,email,role,token_hash,status,expires_at,created_by,created_at) VALUES (?,?,?,?,?,'INVITED',?,?,?)").bind(id,organizationId,email,role,await sha256(token),expiresAt,auth.userId,timestamp).run();
+    const base=(c.env.APP_BASE_URL||'https://gst.iapfsai.com').replace(/\/$/,'');
+    const url=`${base}/invitations/team?token=${encodeURIComponent(token)}`;
+    const mail=await sendTransactionalEmail(c.env,email,'IAPFSAI GST Cloud workspace invitation',safeEmailHtml('Workspace invitation',`${auth.fullName} invited you to join an organization workspace as ${role}.`,url));
+    await writeAudit(c.env.DB,{organizationId,userId:auth.userId,action:'WORKSPACE_MEMBER_INVITED',entityType:'organization_invitation',entityId:id,metadata:{email,role}});
+    return c.json({success:true,invitation:{id,email,role,status:'INVITED',expiresAt},emailDelivery:mail.sent?'sent':mail.reason==='NOT_CONFIGURED'?'not_configured':'failed',message:mail.sent?'Invitation sent. The member must sign in with the invited email and accept the link.':'Invitation saved but email was not delivered. Configure transactional email before the invite can be accepted.'},201);
+  } catch(err) {
+    return c.json({success:false,error:err instanceof Error&&err.message.includes('UNIQUE')?'An active invitation already exists for this email.':'Unable to create invitation.'},409);
+  }
+});
+
+app.post('/api/organizations/invitations/accept', async (c) => {
+  const auth=c.get('auth'),body=await c.req.json<{token:string}>();
+  if(!body.token)return c.json({success:false,error:'Invitation token is required.'},400);
+  const invite=await c.env.DB.prepare("SELECT oi.id,oi.organization_id,oi.email,oi.role,oi.status,o.workspace_type FROM organization_invitations oi JOIN organizations o ON o.id=oi.organization_id WHERE oi.token_hash=? AND oi.status='INVITED' AND oi.expires_at>? LIMIT 1").bind(await sha256(body.token),nowIso()).first<{id:string;organization_id:string;email:string;role:string;status:string;workspace_type:string}>();
+  if(!invite)return c.json({success:false,error:'Invitation is invalid, expired or already accepted.'},400);
+  if(invite.email.toLowerCase()!==auth.email.toLowerCase())return c.json({success:false,error:'Sign in using the exact email address to which this invitation was sent.'},403);
+  const timestamp=nowIso();
+  try{
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO memberships (id,user_id,organization_id,workspace_type,role,status,created_at) VALUES (?,?,?,?,?,'ACTIVE',?)").bind(newId('mem'),auth.userId,invite.organization_id,invite.workspace_type,invite.role,timestamp),
+      c.env.DB.prepare("UPDATE organization_invitations SET status='ACCEPTED',accepted_at=?,accepted_by_user_id=? WHERE id=? AND status='INVITED'").bind(timestamp,auth.userId,invite.id),
+      c.env.DB.prepare("INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)").bind(newId('aud'),invite.organization_id,auth.userId,'WORKSPACE_INVITATION_ACCEPTED','organization_invitation',invite.id,timestamp),
+    ]);
+    return c.json({success:true,message:'Workspace invitation accepted. Your new workspace is available.'});
+  }catch(err){
+    return c.json({success:false,error:err instanceof Error&&err.message.includes('UNIQUE')?'You are already a member of this organization.':'Unable to accept invitation.'},409);
+  }
+});
+
+app.delete('/api/organizations/:id/members/:membershipId', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.param('id'),membershipId=c.req.param('membershipId');
+  const owner=await c.env.DB.prepare("SELECT role FROM memberships WHERE organization_id=? AND user_id=? AND status='ACTIVE'").bind(organizationId,auth.userId).first<{role:string}>();
+  if(!owner||!['owner','admin','principal','super_admin'].includes(owner.role))return c.json({success:false,error:'Organization administrator access required.'},403);
+  const target=await c.env.DB.prepare('SELECT user_id,role FROM memberships WHERE id=? AND organization_id=?').bind(membershipId,organizationId).first<{user_id:string;role:string}>();
+  if(!target)return c.json({success:false,error:'Membership not found.'},404);
+  if(target.user_id===auth.userId||target.role==='owner')return c.json({success:false,error:'You cannot revoke your own membership or the organization owner.'},400);
+  await c.env.DB.prepare("UPDATE memberships SET status='REVOKED' WHERE id=?").bind(membershipId).run();
+  await writeAudit(c.env.DB,{organizationId,userId:auth.userId,action:'WORKSPACE_MEMBER_REVOKED',entityType:'membership',entityId:membershipId});
+  return c.json({success:true,message:'Workspace membership revoked.'});
+});
+
 app.get('/api/organizations/:id', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
   const row=await c.env.DB.prepare("SELECT o.* FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE o.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first();
