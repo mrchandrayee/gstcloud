@@ -23,7 +23,7 @@ app.use('*', cors({
     const configured = c.env.ALLOWED_ORIGINS ||
       'https://gst.iapfsai.com,http://localhost:3000,http://127.0.0.1:3000';
     const allowedOrigins = new Set(
-      configured.split(',').map((value) => value.trim()).filter(Boolean)
+      configured.split(',').map((value: string) => value.trim()).filter(Boolean)
     );
     try {
       const normalizedOrigin = new URL(origin).origin;
