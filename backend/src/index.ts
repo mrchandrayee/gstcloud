@@ -10,23 +10,27 @@ export type Env = {
   GST_VAULT: R2Bucket;
   ENVIRONMENT: string;
   APP_NAME: string;
+  ALLOWED_ORIGINS?: string;
 };
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Enable CORS for production iapfsai domains and tools
+// CORS is restricted to explicitly configured origins. Never reflect arbitrary origins
+// when credentials are enabled.
 app.use('*', cors({
-  origin: (origin) => {
-    if (!origin) return '*';
-    if (
-      origin.endsWith('iapfsai.com') ||
-      origin.includes('localhost') ||
-      origin.includes('127.0.0.1') ||
-      origin.includes('workers.dev')
-    ) {
-      return origin;
+  origin: (origin, c) => {
+    if (!origin) return '';
+    const configured = c.env.ALLOWED_ORIGINS ||
+      'https://gst.iapfsai.com,http://localhost:3000,http://127.0.0.1:3000';
+    const allowedOrigins = new Set(
+      configured.split(',').map((value) => value.trim()).filter(Boolean)
+    );
+    try {
+      const normalizedOrigin = new URL(origin).origin;
+      return allowedOrigins.has(normalizedOrigin) ? normalizedOrigin : '';
+    } catch {
+      return '';
     }
-    return '*';
   },
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
@@ -139,6 +143,14 @@ app.post('/api/bank-parser/analyze', async (c) => {
 
     return c.json({
       success: true,
+      analysisMode: 'ESTIMATE_ONLY',
+      filingReady: false,
+      warnings: [
+        'A bank statement is not a substitute for sales invoices, purchase invoices, GSTIN-wise details, HSN/SAC, place of supply or tax-rate evidence.',
+        'Transaction categories and tax amounts are heuristic estimates and must be reviewed and corrected against source documents before accounting or return preparation.',
+        'The generated GSTR-1 structure is a draft illustration only. It is not an official GSTN filing payload and must not be uploaded as a return.',
+        'Input tax credit cannot be established from a bank debit alone. Verify a valid tax invoice, business use, eligibility, receipt and GSTR-2B before claiming ITC.',
+      ],
       fullStatement: parsed,
       activePeriodStatement: postEffectiveParsed,
       gstr1Payload: gstr1Json,
