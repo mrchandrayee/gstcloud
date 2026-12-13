@@ -64,7 +64,7 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const gstinPattern = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const gstStateCodes = new Set(['01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','26','27','29','30','31','32','33','34','35','36','37','38']);
 const gstRates = new Set([0,0.1,0.25,1.5,3,5,6,12,18,28]);
-const isValidInvoiceDate = (value: string) => { if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false; const parsed = new Date(`${value}T00:00:00.000Z`); return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === value && value <= nowIso().slice(0,10); };
+const isValidInvoiceDate = (value: string) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const parsed = new Date(value + 'T00:00:00.000Z'); return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === value && value <= nowIso().slice(0,10); };
 
 async function writeAudit(
   db: D1Database,
@@ -507,7 +507,7 @@ app.post('/api/invoices', async (c) => {
       reverseCharge?:boolean;notes?:string;items:Array<{description:string;hsnSac:string;quantity:number;unit:string;unitPrice:number;discountPercent?:number;gstRate:number;cess?:number}>;
     }>();
     if (!body.organizationId || !body.gstRegistrationId || !/^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber || '') ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(body.invoiceDate || '') || !gstStateCodes.has(body.placeOfSupply || '') ||
+        !isValidInvoiceDate(body.invoiceDate || '') || !gstStateCodes.has(body.placeOfSupply || '') ||
         body.documentType !== 'INV' || body.reverseCharge === true || !String(body.buyerName || '').trim() ||
         !Array.isArray(body.items) || body.items.length<1 || body.items.length>500) {
       return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
@@ -575,7 +575,7 @@ app.put('/api/invoices/:id', async (c) => {
     if(current.workspace_type!=='business'||!['owner','admin','accountant'].includes(current.role))return c.json({success:false,error:'Business invoice editing permission is required.'},403);
     if(current.status!=='DRAFT')return c.json({success:false,error:'Only draft invoices can be edited.'},409);
     if(body.organizationId!==current.organization_id)return c.json({success:false,error:'Invoice organization cannot be changed.'},400);
-    if(!body.gstRegistrationId||! /^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber||'')||!/^d{4}-d{2}-d{2}$/.test(body.invoiceDate||'')||!gstStateCodes.has(body.placeOfSupply||'')||body.documentType!=='INV'||body.reverseCharge===true||!String(body.buyerName||'').trim()||!Array.isArray(body.items)||body.items.length<1||body.items.length>500)return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
+    if(!body.gstRegistrationId||! /^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber||'')||!isValidInvoiceDate(body.invoiceDate||'')||!gstStateCodes.has(body.placeOfSupply||'')||body.documentType!=='INV'||body.reverseCharge===true||!String(body.buyerName||'').trim()||!Array.isArray(body.items)||body.items.length<1||body.items.length>500)return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
     const supplier=await c.env.DB.prepare("SELECT g.id,g.state_code FROM gst_registrations g WHERE g.id=? AND g.organization_id=?").bind(body.gstRegistrationId,current.organization_id).first<{id:string;state_code:string}>();
     if(!supplier)return c.json({success:false,error:'Selected supplier GSTIN does not belong to this organization.'},400);
     const duplicate=await c.env.DB.prepare('SELECT id FROM invoices WHERE organization_id=? AND gst_registration_id=? AND invoice_number=? AND id<>?').bind(current.organization_id,body.gstRegistrationId,body.invoiceNumber,id).first();
