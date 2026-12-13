@@ -664,8 +664,8 @@ app.post('/api/gstins', async (c) => {
     if (!body.organizationId || !gstinPattern.test(gstin) || gstin.slice(0,2)!==stateCode || legalName.length<2 || !/^\d{2}$/.test(stateCode)) {
       return c.json({success:false,error:'Provide a valid GSTIN, matching state code and legal name.'},400);
     }
-    const membership = await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
-    if (!membership) return c.json({success:false,error:'You do not have access to this organization.'},403);
+    const membership = await c.env.DB.prepare("SELECT role,workspace_type FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE'").bind(auth.userId,body.organizationId).first<{role:string;workspace_type:string}>();
+    if (!membership || membership.workspace_type!=='business' || !['owner','admin','accountant'].includes(membership.role)) return c.json({success:false,error:'Business administrator or accountant permission is required to add a GSTIN.'},403);
     const id = newId('gst'), timestamp = nowIso();
     await c.env.DB.prepare("INSERT INTO gst_registrations (id,organization_id,gstin,legal_name,trade_name,state_code,registration_type,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .bind(id,body.organizationId,gstin,legalName,body.tradeName?.trim() || null,stateCode,body.registrationType || 'REGULAR','UNVERIFIED',timestamp,timestamp).run();
@@ -718,9 +718,9 @@ app.post('/api/invoices', async (c) => {
       return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
     }
     const access = await c.env.DB.prepare(
-      "SELECT g.id,g.gstin,g.state_code FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE g.id=? AND g.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
-    ).bind(body.gstRegistrationId,body.organizationId,auth.userId).first<{id:string;gstin:string;state_code:string}>();
-    if (!access) return c.json({success:false,error:'Supplier GSTIN does not belong to an organization you can access.'},403);
+      "SELECT g.id,g.gstin,g.state_code,m.role,m.workspace_type FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE g.id=? AND g.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
+    ).bind(body.gstRegistrationId,body.organizationId,auth.userId).first<{id:string;gstin:string;state_code:string;role:string;workspace_type:string}>();
+    if (!access || access.workspace_type!=='business' || !['owner','admin','accountant'].includes(access.role)) return c.json({success:false,error:'Business invoice creation permission is required for this GSTIN.'},403);
     const buyerGstin = String(body.buyerGstin || '').trim().toUpperCase();
     if (buyerGstin && !gstinPattern.test(buyerGstin)) return c.json({success:false,error:'Buyer GSTIN format is invalid.'},400);
     const isIntra = access.state_code === body.placeOfSupply;
@@ -765,8 +765,9 @@ app.get('/api/invoices/:id', async (c) => {
 
 app.post('/api/invoices/:id/issue', async (c) => {
   const auth=c.get('auth'), id=c.req.param('id'), timestamp=nowIso();
-  const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string}>();
+  const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string;role:string;workspace_type:string}>();
   if(!invoice) return c.json({success:false,error:'Invoice not found.'},404);
+  if(invoice.workspace_type!=='business'||!['owner','admin','accountant'].includes(invoice.role))return c.json({success:false,error:'You do not have permission to issue invoices.'},403);
   if(invoice.status!=='DRAFT') return c.json({success:false,error:'Only draft invoices can be issued.'},409);
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE invoices SET status='ISSUED',updated_at=? WHERE id=? AND status='DRAFT'").bind(timestamp,id),
@@ -777,8 +778,9 @@ app.post('/api/invoices/:id/issue', async (c) => {
 
 app.delete('/api/invoices/:id', async (c) => {
   const auth=c.get('auth'), id=c.req.param('id');
-  const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string}>();
+  const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string;role:string;workspace_type:string}>();
   if(!invoice) return c.json({success:false,error:'Invoice not found.'},404);
+  if(invoice.workspace_type!=='business'||!['owner','admin','accountant'].includes(invoice.role))return c.json({success:false,error:'You do not have permission to delete invoices.'},403);
   if(invoice.status!=='DRAFT') return c.json({success:false,error:'Only draft invoices can be deleted. Issued documents must be handled through a credit/debit note or lawful cancellation process.'},409);
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM invoice_items WHERE invoice_id=?').bind(id),
@@ -937,8 +939,8 @@ app.post('/api/developer/credentials', async (c) => {
     const body=await c.req.json<{organizationId:string;name:string;environment:'sandbox'|'production';scopes?:string[]}>();
     const name=String(body.name || '').trim();
     if(!body.organizationId || name.length<2 || name.length>80 || body.environment !== 'production') return c.json({success:false,error:'Provide a valid key name, organization and environment.'},400);
-    const membership=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
-    if(!membership)return c.json({success:false,error:'An active developer workspace membership is required.'},403);
+    const membership=await c.env.DB.prepare("SELECT role FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first<{role:string}>();
+    if(!membership || !['owner','developer'].includes(membership.role))return c.json({success:false,error:'Developer owner or developer role is required to create API credentials.'},403);
     const allowed=new Set(['gstins:read','invoices:read']);
     const scopes=[...new Set((body.scopes || ['gstins:read']).filter((scope)=>allowed.has(scope)))];
     if(scopes.length===0)return c.json({success:false,error:'Select at least one supported API scope.'},400);
