@@ -9,9 +9,8 @@ import { cn } from "@/lib/utils"
 
 const navLinks = [
   { label: "Features", href: "#features" },
-  { label: "How it works", href: "#how-it-works" },
-  { label: "Pricing", href: "/pricing" },
-  { label: "Documentation", href: "/developer/docs" },
+  { label: "Pricing & availability", href: "/pricing" },
+  { label: "Integration status", href: "/api-health" },
 ]
 
 export function MarketingNav() {
@@ -76,7 +75,7 @@ export function MarketingNav() {
             // SKILL.md B2: 8px vertical, 12px horizontal padding for main buttons
             className="px-3 py-2 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-sm font-semibold rounded-xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent"
           >
-            Start free trial
+            Create account
           </Link>
         </div>
 
