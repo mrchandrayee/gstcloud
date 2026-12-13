@@ -976,7 +976,7 @@ app.use('/api/business/*', requireAuth);
 
 app.get('/api/business/overview', async (c) => {
   const auth=c.get('auth'),organizationId=c.req.query('organizationId');
-  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE' AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId || '').first();
+  const access=await c.env.DB.prepare("undefined AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId || '').first();
   if(!access)return c.json({success:false,error:'Business workspace access required.'},403);
   const [invoiceCount,draftCount,issuedCount,gstinCount,ewayCount,totalValue,recent]=await Promise.all([
     c.env.DB.prepare('SELECT COUNT(*) AS total FROM invoices WHERE organization_id=?').bind(organizationId).first<{total:number}>(),
@@ -994,9 +994,9 @@ app.get('/api/business/reports/summary', async (c) => {
   const auth=c.get('auth'),organizationId=c.req.query('organizationId');
   const from=c.req.query('from') || '2000-01-01',to=c.req.query('to') || '2999-12-31';
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to))return c.json({success:false,error:'Use ISO dates for the report range.'},400);
-  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE'").bind(auth.userId,organizationId || '').first();
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId || '').first();
   if(!access)return c.json({success:false,error:'Business workspace access required.'},403);
-  const summary=await c.env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(cgst),0) AS cgst,COALESCE(SUM(sgst),0) AS sgst,COALESCE(SUM(igst),0) AS igst,COALESCE(SUM(cess),0) AS cess,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status IN ('ISSUED','IRN_PENDING','IRN_GENERATED')").bind(organizationId,from,to).first();
+  const summary=await c.env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(cgst),0) AS cgst,COALESCE(SUM(sgst),0) AS sgst,COALESCE(SUM(igst),0) AS igst,COALESCE(SUM(cess),0) AS cess,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status='ISSUED'").bind(organizationId,from,to).first();
   const monthly=await c.env.DB.prepare("SELECT substr(invoice_date,1,7) AS month,COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status IN ('ISSUED','IRN_PENDING','IRN_GENERATED') GROUP BY substr(invoice_date,1,7) ORDER BY month").bind(organizationId,from,to).all();
   return c.json({success:true,period:{from,to},summary:summary || {},monthly:monthly.results || []});
 });
@@ -1011,10 +1011,10 @@ app.post('/api/returns/drafts', async (c) => {
     if(!body.organizationId || !body.gstRegistrationId || !['GSTR1','GSTR3B'].includes(body.returnType) || !/^\d{6}$/.test(body.returnPeriod || '') || Number(body.returnPeriod.slice(4,6))<1 || Number(body.returnPeriod.slice(4,6))>12) {
       return c.json({success:false,error:'Select a GSTIN, return type and valid YYYYMM return period.'},400);
     }
-    const ownAccess=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type IN ('business','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,body.organizationId).first();
+    const ownAccess=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type='business' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,body.organizationId).first();
     let delegatedAccess=false;
     if(!ownAccess && body.accountantClientId) {
-      const delegation=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND ac.client_organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE') AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(body.accountantClientId,body.organizationId,auth.userId).first();
+      const delegation=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND ac.client_organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE') AND m.user_id=? AND m.workspace_type='accountant' AND m.role IN ('owner','principal','senior_associate','associate') AND m.status='ACTIVE'").bind(body.accountantClientId,body.organizationId,auth.userId).first();
       delegatedAccess=Boolean(delegation);
     }
     if(!ownAccess && !delegatedAccess)return c.json({success:false,error:'You do not have an active business membership or accepted accountant delegation for this organization.'},403);
@@ -1088,7 +1088,7 @@ app.get('/api/accountant/clients/:id/gstins', async (c) => {
 
 app.get('/api/accountant/clients/:id/invoices', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
-  const client=await c.env.DB.prepare("SELECT ac.client_organization_id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.status='ACTIVE' AND ac.client_organization_id IS NOT NULL AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(id,auth.userId).first<{client_organization_id:string}>();
+  const client=await c.env.DB.prepare("SELECT ac.client_organization_id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE ac.id=? AND ac.status='ACTIVE' AND ac.client_organization_id IS NOT NULL AND ac.client_organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE') AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(id,auth.userId).first<{client_organization_id:string}>();
   if(!client)return c.json({success:false,error:'No accepted client delegation exists for this client.'},403);
   const rows=await c.env.DB.prepare("SELECT id,invoice_number,invoice_date,buyer_name,buyer_gstin,status,taxable_value,grand_total FROM invoices WHERE organization_id=? ORDER BY invoice_date DESC LIMIT 500").bind(client.client_organization_id).all();
   return c.json({success:true,invoices:rows.results||[],organizationId:client.client_organization_id});
