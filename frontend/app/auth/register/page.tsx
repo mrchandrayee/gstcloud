@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { PasswordInput } from "@/components/forms/password-input"
 import { cn } from "@/lib/utils"
 import { Building2, Users, Code, Check } from "lucide-react"
-import { useWorkspaceStore, MOCK_USER } from "@/lib/workspace-store"
+import { apiRequest } from "@/lib/api"
 
 type AccountType = "business" | "accountant" | "developer"
 
@@ -54,7 +54,6 @@ const INDIAN_STATES = [
 
 export default function RegisterPage() {
   const router = useRouter()
-  const { login } = useWorkspaceStore()
   const [step, setStep] = useState(1)
   const [selectedType, setSelectedType] = useState<AccountType | null>(null)
   const [loading, setLoading] = useState(false)
@@ -70,12 +69,32 @@ export default function RegisterPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!selectedType) return
+    if (form.password !== form.confirmPassword) {
+      setForm((current) => ({ ...current, confirmPassword: current.confirmPassword }))
+      return
+    }
     setLoading(true)
-    await new Promise((r) => setTimeout(r, 1000))
-    // Mock register → auto-login → verify email
-    login(MOCK_USER)
-    router.push("/auth/verify-email?from=register")
-    setLoading(false)
+    try {
+      const response = await apiRequest<{ success: true; message: string; emailDelivery: string }>("/api/auth/register", {
+        method: "POST",
+        body: {
+          fullName: form.fullName,
+          email: form.email,
+          mobile: form.mobile,
+          password: form.password,
+          workspaceType: selectedType,
+          organizationName: form.companyName,
+          stateCode: form.state,
+          gstin: form.gstin || undefined,
+        },
+      })
+      router.push(`/auth/verify-email?email=${encodeURIComponent(form.email)}&notice=${encodeURIComponent(response.message)}`)
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Unable to create account.")
+    } finally {
+      setLoading(false)
+    }
   }
 
   if (step === 1) {
