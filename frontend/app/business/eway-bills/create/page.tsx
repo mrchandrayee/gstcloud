@@ -1,6 +1,6 @@
 "use client"
-import { useState } from "react"
-import { useRouter } from "next/navigation"
+
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { BusinessLayout } from "@/components/layout/business/layout"
 import { PageHeader } from "@/components/business/page-header"
@@ -8,179 +8,66 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { Alert } from "@/components/feedback/alert"
-import { StepProgress } from "@/components/ui/progress"
-import { useToast } from "@/components/ui/toast"
-import { simulateEWBGeneration } from "@/lib/mock/business"
-import { MOCK_INVOICES, MOCK_GSTINS } from "@/lib/mock/business"
-import { formatCurrency } from "@/lib/utils"
-import { CheckCircle, ChevronLeft, ChevronRight, Truck } from "lucide-react"
+import { apiRequest } from "@/lib/api"
+import { useWorkspaceStore } from "@/lib/workspace-store"
+import { ArrowLeft, CheckCircle2, Truck } from "lucide-react"
 
-const steps = [{ label: "Invoice" }, { label: "Transport" }, { label: "Review" }]
+type Invoice={id:string;invoice_number:string;invoice_date:string;status:string;grand_total:number}
+type Draft={id:string;status:string;documentNumber:string;distanceKm:number}
 
-const TRANSPORT_MODES = [
-  { value: "1", label: "Road" }, { value: "2", label: "Rail" },
-  { value: "3", label: "Air" }, { value: "4", label: "Ship" },
-]
-const INDIAN_STATES = [
-  { value: "27", label: "Maharashtra" }, { value: "29", label: "Karnataka" },
-  { value: "07", label: "Delhi" }, { value: "24", label: "Gujarat" },
-  { value: "33", label: "Tamil Nadu" }, { value: "09", label: "Uttar Pradesh" },
-]
-
-export default function CreateEWayBillPage() {
-  const router = useRouter()
-  const { success, error: toastError } = useToast()
-  const [step, setStep] = useState(0)
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState("")
-  const [transportMode, setTransportMode] = useState("1")
-  const [transporterName, setTransporterName] = useState("")
-  const [vehicleNumber, setVehicleNumber] = useState("")
-  const [distance, setDistance] = useState("")
-  const [toState, setToState] = useState("")
-  const [toAddress, setToAddress] = useState("")
-  const [toPincode, setToPincode] = useState("")
-  const [generating, setGenerating] = useState(false)
-  const [result, setResult] = useState<{ ewbNumber: string; validUntil: string } | null>(null)
-
-  const irnInvoices = MOCK_INVOICES.filter((i) => i.status === "irn_generated" || i.irn)
-  const selectedInvoice = irnInvoices.find((i) => i.id === selectedInvoiceId)
-
-  const handleGenerate = async () => {
-    setGenerating(true)
-    const res = await simulateEWBGeneration({})
-    setGenerating(false)
-    if (res.success && res.ewbNumber && res.validUntil) {
-      setResult({ ewbNumber: res.ewbNumber, validUntil: res.validUntil })
-    } else {
-      toastError("Generation Failed", res.error ?? "Please try again.")
-    }
+export default function CreateEwayBillPage(){
+  const organizationId=useWorkspaceStore((state)=>state.activeWorkspace?.membership.organizationId)
+  const [invoices,setInvoices]=useState<Invoice[]>([])
+  const [invoiceId,setInvoiceId]=useState("")
+  const [supplyType,setSupplyType]=useState("OUTWARD")
+  const [transportMode,setTransportMode]=useState("ROAD")
+  const [vehicleNumber,setVehicleNumber]=useState("")
+  const [transporterId,setTransporterId]=useState("")
+  const [transporterName,setTransporterName]=useState("")
+  const [distanceKm,setDistanceKm]=useState("1")
+  const [loading,setLoading]=useState(true)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState("")
+  const [draft,setDraft]=useState<Draft|null>(null)
+  useEffect(()=>{
+    if(!organizationId)return
+    let active=true
+    apiRequest<{success:true;invoices:Invoice[]}>(`/api/invoices?organizationId=${encodeURIComponent(organizationId)}`)
+      .then((result)=>{if(active){const issued=result.invoices.filter((invoice)=>invoice.status!=="DRAFT"&&invoice.status!=="CANCELLED");setInvoices(issued);if(issued[0])setInvoiceId(issued[0].id)}})
+      .catch((err)=>{if(active)setError(err instanceof Error?err.message:"Unable to load invoices.")})
+      .finally(()=>{if(active)setLoading(false)})
+    return()=>{active=false}
+  },[organizationId])
+  const submit=async(event:React.FormEvent)=>{
+    event.preventDefault()
+    if(!organizationId){setError("No active organization workspace.");return}
+    setSaving(true);setError("")
+    try{
+      const result=await apiRequest<{success:true;ewayBill:Draft}>("/api/eway-bills",{method:"POST",body:{organizationId,invoiceId,supplyType,transportMode,vehicleNumber:vehicleNumber||undefined,transporterId:transporterId||undefined,transporterName:transporterName||undefined,distanceKm:Number(distanceKm)}})
+      setDraft(result.ewayBill)
+    }catch(err){setError(err instanceof Error?err.message:"Unable to save e-way bill draft.")}
+    finally{setSaving(false)}
   }
-
-  if (result) {
-    return (
-      <BusinessLayout breadcrumbs={[{ label: "Dashboard", href: "/business/dashboard" }, { label: "E-Way Bills", href: "/business/eway-bills" }, { label: "Generated" }]}>
-        <div className="max-w-lg mx-auto">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-8 text-center space-y-5">
-            <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mx-auto">
-              <CheckCircle className="w-8 h-8 text-green-600" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-gray-900">E-Way Bill Generated</h2>
-              <p className="text-xs text-gray-400 mt-1">Simulated response — not a real government submission</p>
-            </div>
-            <div className="text-left p-5 bg-gray-50 rounded-xl space-y-3 text-sm">
-              <div className="flex justify-between"><span className="text-gray-500">EWB Number</span><span className="font-mono font-bold">{result.ewbNumber}</span></div>
-              <div className="flex justify-between"><span className="text-gray-500">Valid Until</span><span className="font-medium">{result.validUntil.slice(0, 10)}</span></div>
-              <div className="flex justify-between"><span className="text-gray-500">Vehicle</span><span>{vehicleNumber}</span></div>
-              <div className="flex justify-between"><span className="text-gray-500">Distance</span><span>{distance} km</span></div>
-            </div>
-            <div className="flex gap-3 justify-center">
-              <Button variant="outline" asChild><Link href="/business/eway-bills">View All EWBs</Link></Button>
-              <Button onClick={() => { setResult(null); setStep(0); setSelectedInvoiceId("") }}>Generate Another</Button>
-            </div>
+  return(
+    <BusinessLayout breadcrumbs={[{label:"Dashboard",href:"/business/dashboard"},{label:"E-Way Bills",href:"/business/eway-bills"},{label:"Create draft"}]}>
+      <PageHeader title="Create E-Way Bill draft" subtitle="Prepare and save the transport details. This does not submit to NIC."/>
+      <div className="mx-auto max-w-2xl rounded-xl border border-gray-200 bg-white p-6">
+        {error&&<Alert variant="error" className="mb-4">{error}</Alert>}
+        {draft?<div className="space-y-4"><CheckCircle2 className="h-10 w-10 text-emerald-600"/><h2 className="text-xl font-bold">Draft saved</h2><p className="text-sm text-gray-500">Draft ID: {draft.id} · Document: {draft.documentNumber} · {draft.distanceKm} km</p><Alert variant="warning">The NIC/GSP adapter is not configured. No E-Way Bill number has been issued, and no government submission has occurred.</Alert><div className="flex gap-3"><Link href="/business/eway-bills"><Button>View drafts</Button></Link><Button variant="outline" onClick={()=>setDraft(null)}>Create another</Button></div></div>:<form onSubmit={submit} className="space-y-4">
+          <div className="mb-2 flex items-center gap-2"><Truck className="h-5 w-5 text-blue-600"/><h2 className="font-semibold">Transport document</h2></div>
+          <Select label="Issued invoice" required value={invoiceId} onChange={(event)=>setInvoiceId(event.target.value)} options={[{value:"",label:loading?"Loading invoices…":"Select issued invoice"},...invoices.map((invoice)=>({value:invoice.id,label:`${invoice.invoice_number} · ${invoice.invoice_date}`}))]}/>
+          {!loading&&invoices.length===0&&<Alert variant="info">There are no issued invoices available. Create and issue an invoice record first.</Alert>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Select label="Supply type" value={supplyType} onChange={(event)=>setSupplyType(event.target.value)} options={[{value:"OUTWARD",label:"Outward"},{value:"INWARD",label:"Inward"}]}/>
+            <Select label="Transport mode" value={transportMode} onChange={(event)=>setTransportMode(event.target.value)} options={[{value:"ROAD",label:"Road"},{value:"RAIL",label:"Rail"},{value:"AIR",label:"Air"},{value:"SHIP",label:"Ship"}]}/>
+            {transportMode==="ROAD"&&<Input label="Vehicle number" value={vehicleNumber} onChange={(event)=>setVehicleNumber(event.target.value.toUpperCase())} placeholder="KA01AB1234"/>}
+            <Input label="Transporter ID (optional)" value={transporterId} onChange={(event)=>setTransporterId(event.target.value)}/>
+            <Input label="Transporter name (optional)" value={transporterName} onChange={(event)=>setTransporterName(event.target.value)}/>
+            <Input label="Approximate distance (km)" type="number" min="1" max="10000" required value={distanceKm} onChange={(event)=>setDistanceKm(event.target.value)}/>
           </div>
-        </div>
-      </BusinessLayout>
-    )
-  }
-
-  return (
-    <BusinessLayout breadcrumbs={[{ label: "Dashboard", href: "/business/dashboard" }, { label: "E-Way Bills", href: "/business/eway-bills" }, { label: "Generate" }]}>
-      <PageHeader title="Generate E-Way Bill" subtitle="Create an e-way bill for goods movement" />
-      <div className="max-w-xl">
-        <div className="mb-8"><StepProgress steps={steps} current={step} /></div>
-        <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-
-          {step === 0 && (
-            <div className="space-y-5">
-              <div>
-                <h2 className="text-base font-semibold text-gray-900 mb-1">Select Invoice</h2>
-                <p className="text-sm text-gray-500">Select an invoice with an IRN to generate the e-way bill.</p>
-              </div>
-              {irnInvoices.length === 0 ? (
-                <Alert variant="warning">No invoices with IRN found. <Link href="/business/invoices/create" className="underline">Create an invoice first.</Link></Alert>
-              ) : (
-                <div className="space-y-2">
-                  {irnInvoices.map((inv) => (
-                    <button key={inv.id} onClick={() => setSelectedInvoiceId(inv.id)}
-                      className={`w-full text-left p-4 rounded-xl border-2 transition-all ${selectedInvoiceId === inv.id ? "border-blue-500 bg-blue-50" : "border-gray-200 hover:border-gray-300"}`}>
-                      <div className="flex justify-between">
-                        <div>
-                          <p className="font-semibold text-gray-900 text-sm">{inv.invoiceNumber}</p>
-                          <p className="text-xs text-gray-500">{inv.buyer.legalName} · {inv.invoiceDate}</p>
-                        </div>
-                        <span className="font-bold text-gray-900">{formatCurrency(inv.grandTotal)}</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <Button onClick={() => setStep(1)} disabled={!selectedInvoiceId} iconRight={<ChevronRight className="w-4 h-4" />}>
-                Continue
-              </Button>
-            </div>
-          )}
-
-          {step === 1 && selectedInvoice && (
-            <div className="space-y-4">
-              <h2 className="text-base font-semibold text-gray-900">Transport Details</h2>
-              <div className="p-3 bg-blue-50 border border-blue-100 rounded-lg text-sm">
-                <span className="font-medium">Invoice:</span> {selectedInvoice.invoiceNumber} · {formatCurrency(selectedInvoice.grandTotal)}
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <Select label="Transport Mode *" value={transportMode} onChange={(e) => setTransportMode(e.target.value)} options={TRANSPORT_MODES} />
-                <Input label="Distance (km) *" type="number" value={distance} onChange={(e) => setDistance(e.target.value)} placeholder="980" required />
-                <Input label="Transporter Name" value={transporterName} onChange={(e) => setTransporterName(e.target.value)} placeholder="Express Cargo Ltd" />
-                <Input label="Vehicle Number *" value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())} placeholder="MH02AB1234" required />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-gray-900 mb-3">Consignee Address</p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="col-span-2">
-                    <Input label="Delivery Address *" value={toAddress} onChange={(e) => setToAddress(e.target.value)} required />
-                  </div>
-                  <Select label="Delivery State *" value={toState} onChange={(e) => setToState(e.target.value)}
-                    options={[{ value: "", label: "Select state" }, ...INDIAN_STATES]} />
-                  <Input label="Pincode *" value={toPincode} onChange={(e) => setToPincode(e.target.value)} required />
-                </div>
-              </div>
-              <div className="flex gap-3">
-                <Button variant="outline" onClick={() => setStep(0)} iconLeft={<ChevronLeft className="w-4 h-4" />}>Back</Button>
-                <Button onClick={() => setStep(2)} disabled={!vehicleNumber || !distance} iconRight={<ChevronRight className="w-4 h-4" />}>Review</Button>
-              </div>
-            </div>
-          )}
-
-          {step === 2 && selectedInvoice && (
-            <div className="space-y-5">
-              <h2 className="text-base font-semibold text-gray-900">Review & Generate</h2>
-              <div className="p-5 bg-gray-50 rounded-xl space-y-3 text-sm">
-                {[
-                  { label: "Invoice", value: selectedInvoice.invoiceNumber },
-                  { label: "Total Value", value: formatCurrency(selectedInvoice.grandTotal) },
-                  { label: "From", value: selectedInvoice.fromName },
-                  { label: "To", value: selectedInvoice.buyer.legalName },
-                  { label: "Transport Mode", value: TRANSPORT_MODES.find((m) => m.value === transportMode)?.label },
-                  { label: "Vehicle", value: vehicleNumber },
-                  { label: "Distance", value: `${distance} km` },
-                ].map((r) => (
-                  <div key={r.label} className="flex justify-between">
-                    <span className="text-gray-500">{r.label}</span>
-                    <span className="font-medium text-gray-900">{r.value}</span>
-                  </div>
-                ))}
-              </div>
-              <Alert variant="info">Generating an E-Way Bill is simulated in this demo. No actual e-way bill will be submitted to the government portal.</Alert>
-              <div className="flex gap-3">
-                <Button variant="outline" onClick={() => setStep(1)} iconLeft={<ChevronLeft className="w-4 h-4" />}>Back</Button>
-                <Button onClick={handleGenerate} loading={generating}>
-                  <Truck className="w-4 h-4" />
-                  {generating ? "Generating…" : "Generate E-Way Bill"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
+          <Alert variant="warning">A real E-Way Bill requires statutory document and transporter validations plus an approved NIC/GSP API connection. The current step saves an internal draft only.</Alert>
+          <div className="flex items-center justify-between pt-2"><Link href="/business/eway-bills" className="inline-flex items-center gap-2 text-sm text-gray-600"><ArrowLeft className="h-4 w-4"/>Back</Link><Button type="submit" loading={saving} disabled={loading||!invoiceId||invoices.length===0}>Save draft</Button></div>
+        </form>}
       </div>
     </BusinessLayout>
   )
