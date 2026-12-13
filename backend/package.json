@@ -7,9 +7,11 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "wrangler d1 migrations apply iapfsaigstdb --remote",
+    "db:migrate": "npm run db:migrate:remote",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck"
+    "check": "npm run typecheck",
+    "db:migrate:local": "wrangler d1 migrations apply iapfsaigstdb --local",
+    "db:migrate:remote": "wrangler d1 migrations apply iapfsaigstdb --remote"
   },
   "dependencies": {
     "drizzle-orm": "^0.38.3",
