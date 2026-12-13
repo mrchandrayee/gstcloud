@@ -978,9 +978,24 @@ app.get('/api/developer/analytics', async (c) => {
   const auth=c.get('auth'),organizationId=c.req.query('organizationId');
   const membership=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,organizationId || '').first();
   if(!membership)return c.json({success:false,error:'Developer workspace access required.'},403);
-  const summary=await c.env.DB.prepare("SELECT COUNT(*) AS total_requests,SUM(CASE WHEN status_code>=400 THEN 1 ELSE 0 END) AS failed_requests,COUNT(DISTINCT credential_id) AS active_keys FROM api_request_logs WHERE organization_id=?").bind(organizationId).first();
+  const summary=await c.env.DB.prepare("SELECT COUNT(*) AS total_requests,SUM(CASE WHEN status_code>=400 THEN 1 ELSE 0 END) AS failed_requests,COUNT(DISTINCT l.credential_id) AS active_keys FROM api_request_logs l JOIN api_credentials c ON c.id=l.credential_id AND c.status='ACTIVE' WHERE l.organization_id=?").bind(organizationId).first();
   const daily=await c.env.DB.prepare("SELECT substr(created_at,1,10) AS day,COUNT(*) AS requests,SUM(CASE WHEN status_code>=400 THEN 1 ELSE 0 END) AS errors FROM api_request_logs WHERE organization_id=? AND created_at>=? GROUP BY substr(created_at,1,10) ORDER BY day").bind(organizationId,new Date(Date.now()-30*24*60*60*1000).toISOString()).all();
   return c.json({success:true,summary:summary || {total_requests:0,failed_requests:0,active_keys:0},daily:daily.results || []});
+});
+
+
+app.use('/v1/*', async (c,next) => {
+  const rawKey=c.req.header('X-API-Key') || '';
+  const credential=rawKey?await c.env.DB.prepare("SELECT id,organization_id FROM api_credentials WHERE key_hash=? AND status='ACTIVE' AND environment='production' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string}>():null;
+  const started=Date.now();
+  await next();
+  if(credential){
+    const timestamp=nowIso(),duration=Math.max(0,Date.now()-started);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,credential.id),
+      c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?)').bind(newId('req'),credential.id,credential.organization_id,c.req.method,new URL(c.req.url).pathname,c.res.status,duration,timestamp),
+    ]);
+  }
 });
 
 app.get('/v1/health', (c) => c.json({success:true,status:'available',version:'v1'}));
@@ -993,11 +1008,6 @@ app.get('/v1/gstins', async (c) => {
   const scopes=JSON.parse(key.scopes_json) as string[];
   if(!scopes.includes('gstins:read'))return c.json({success:false,error:'The API key does not have gstins:read scope.'},403);
   const rows=await c.env.DB.prepare("SELECT id,gstin,legal_name,trade_name,state_code,status FROM gst_registrations WHERE organization_id=? ORDER BY created_at DESC").bind(key.organization_id).all();
-  const timestamp=nowIso();
-  await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,key.id),
-    c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('req'),key.id,key.organization_id,'GET','/v1/gstins',200,timestamp),
-  ]);
   return c.json({success:true,data:rows.results || []});
 });
 
@@ -1009,11 +1019,6 @@ app.get('/v1/invoices', async (c) => {
   const scopes=JSON.parse(key.scopes_json) as string[];
   if(!scopes.includes('invoices:read'))return c.json({success:false,error:'The API key does not have invoices:read scope.'},403);
   const rows=await c.env.DB.prepare("SELECT id,invoice_number,document_type,invoice_date,buyer_name,status,taxable_value,grand_total FROM invoices WHERE organization_id=? ORDER BY invoice_date DESC LIMIT 500").bind(key.organization_id).all();
-  const timestamp=nowIso();
-  await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,key.id),
-    c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('req'),key.id,key.organization_id,'GET','/v1/invoices',200,timestamp),
-  ]);
   return c.json({success:true,data:rows.results || []});
 });
 
