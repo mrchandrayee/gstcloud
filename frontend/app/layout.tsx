@@ -13,11 +13,11 @@ const manrope = Manrope({
 })
 
 export const metadata: Metadata = {
-  title: "IAPFSAI GST Cloud — GST E-Invoice & API Platform for Indian Businesses",
-  description: "Generate e-invoices with IRN in under 2 seconds. Connect your ERP or software to India's GST infrastructure. Trusted by 1,000+ businesses. Start free.",
+  title: "IAPFSAI GST Cloud — GST Records and Return Preparation Workspace",
+  description: "Manage GSTIN records, prepare invoice-backed return drafts, collaborate with accountants and access scoped read-only APIs. Government filing integrations are not yet connected.",
   openGraph: {
     title: "IAPFSAI GST Cloud",
-    description: "GST E-Invoice & API Platform for Indian Businesses",
+    description: "GST Records and Return Preparation Workspace",
     type: "website",
   },
 }
