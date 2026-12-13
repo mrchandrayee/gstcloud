@@ -2,13 +2,16 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
+import { apiRequest } from "@/lib/api"
 import { Lock, Eye, EyeOff, CheckCircle2, ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
 
 export default function ResetPasswordPage() {
   const router = useRouter()
+  const params = useSearchParams()
+  const token = params.get("token") || ""
   const { toast, success, error: toastError, warning, info } = useToast()
 
   const [password, setPassword] = useState("")
@@ -27,24 +30,31 @@ export default function ResetPasswordPage() {
   }
   const strength = getStrength(password)
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault()
     setError("")
+    if (!token) {
+      setError("This password reset link is missing its security token. Request a new link.")
+      return
+    }
     if (password !== confirmPassword) {
       setError("Passwords do not match.")
       return
     }
-    if (strength < 2) {
-      setError("Password does not meet enterprise complexity requirements.")
+    if (password.length < 12) {
+      setError("Password must contain at least 12 characters.")
       return
     }
-
     setLoading(true)
-    setTimeout(() => {
+    try {
+      await apiRequest("/api/auth/reset-password", { method: "POST", body: { token, password } })
+      toast("success", "Password Reset", "Your password has been changed. Please sign in.")
+      router.push("/auth/login")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to reset password.")
+    } finally {
       setLoading(false)
-      toast("success", "Password Reset", "Your password has been changed. Please log in.")
-      router.push("/login")
-    }, 800)
+    }
   }
 
   return (
