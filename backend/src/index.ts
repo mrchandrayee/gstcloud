@@ -62,6 +62,8 @@ const nowIso = () => new Date().toISOString();
 const newId = (prefix: string) => \`\${prefix}_\${crypto.randomUUID()}\`;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const gstinPattern = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const gstStateCodes = new Set(['01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','26','27','29','30','31','32','33','34','35','36','37','38']);
+const gstRates = new Set([0,0.1,0.25,1.5,3,5,6,12,18,28]);
 
 async function writeAudit(
   db: D1Database,
@@ -122,7 +124,7 @@ app.post('/api/auth/register', async (c) => {
     if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) return c.json({ success: false, error: 'Password must contain at least 12 characters.' }, 400);
     if (!['business', 'accountant', 'developer'].includes(workspaceType)) return c.json({ success: false, error: 'Choose a valid workspace type.' }, 400);
     if (organizationName.length < 2 || organizationName.length > 150) return c.json({ success: false, error: 'Enter a valid organization name.' }, 400);
-    if (!/^\d{2}$/.test(stateCode)) return c.json({ success: false, error: 'Choose a valid GST state code.' }, 400);
+    if (!gstStateCodes.has(stateCode)) return c.json({ success: false, error: 'Choose a valid GST state code.' }, 400);
     if (body.termsAccepted !== true || body.privacyAccepted !== true) return c.json({ success: false, error: 'You must accept the Terms of Service and Privacy Policy.' }, 400);
     if (gstin && (!gstinPattern.test(gstin) || gstin.slice(0, 2) !== stateCode)) return c.json({ success: false, error: 'GSTIN format or state code is invalid.' }, 400);
     const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').bind(email).first<{ id: string }>();
@@ -477,13 +479,13 @@ app.post('/api/invoices', async (c) => {
   try {
     const auth = c.get('auth');
     const body = await c.req.json<{
-      organizationId:string;gstRegistrationId:string;invoiceNumber:string;documentType:'INV'|'CRN'|'DBN'|'BIL';
+      organizationId:string;gstRegistrationId:string;invoiceNumber:string;documentType:'INV';
       invoiceDate:string;placeOfSupply:string;buyerGstin?:string;buyerName:string;buyerAddress?:string;buyerStateCode?:string;
       reverseCharge?:boolean;notes?:string;items:Array<{description:string;hsnSac:string;quantity:number;unit:string;unitPrice:number;discountPercent?:number;gstRate:number;cess?:number}>;
     }>();
     if (!body.organizationId || !body.gstRegistrationId || !/^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber || '') ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(body.invoiceDate || '') || !/^\d{2}$/.test(body.placeOfSupply || '') ||
-        !['INV','CRN','DBN','BIL'].includes(body.documentType) || !String(body.buyerName || '').trim() ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(body.invoiceDate || '') || !gstStateCodes.has(body.placeOfSupply || '') ||
+        body.documentType !== 'INV' || !String(body.buyerName || '').trim() ||
         !Array.isArray(body.items) || body.items.length<1 || body.items.length>500) {
       return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
     }
@@ -493,11 +495,13 @@ app.post('/api/invoices', async (c) => {
     if (!access || access.workspace_type!=='business' || !['owner','admin','accountant'].includes(access.role)) return c.json({success:false,error:'Business invoice creation permission is required for this GSTIN.'},403);
     const buyerGstin = String(body.buyerGstin || '').trim().toUpperCase();
     if (buyerGstin && !gstinPattern.test(buyerGstin)) return c.json({success:false,error:'Buyer GSTIN format is invalid.'},400);
+    const buyerStateCode=String(body.buyerStateCode || body.placeOfSupply);
+    if(!gstStateCodes.has(buyerStateCode) || (buyerGstin && buyerGstin.slice(0,2)!==buyerStateCode))return c.json({success:false,error:'Buyer state code must be valid and match the buyer GSTIN state prefix.'},400);
     const isIntra = access.state_code === body.placeOfSupply;
     const round = (value:number) => Math.round((value + Number.EPSILON) * 100) / 100;
     const computed = body.items.map((item,index) => {
       const quantity = Number(item.quantity), unitPrice = Number(item.unitPrice), discount = Number(item.discountPercent || 0), rate = Number(item.gstRate), cess = Number(item.cess || 0);
-      if (!String(item.description || '').trim() || !String(item.hsnSac || '').trim() || !Number.isFinite(quantity) || quantity<=0 || !Number.isFinite(unitPrice) || unitPrice<0 || !Number.isFinite(discount) || discount<0 || discount>100 || !Number.isFinite(rate) || rate<0 || rate>100 || !Number.isFinite(cess) || cess<0) throw new Error(\`Invalid invoice item at line \${index+1}.\`);
+      if (!String(item.description || '').trim() || !/^(\d{4}|\d{6}|\d{8})$/.test(String(item.hsnSac || '').trim()) || !Number.isFinite(quantity) || quantity<=0 || quantity>1000000000 || !Number.isFinite(unitPrice) || unitPrice<0 || unitPrice>1000000000000 || !Number.isFinite(discount) || discount<0 || discount>100 || !Number.isFinite(rate) || !gstRates.has(rate) || !Number.isFinite(cess) || cess<0) throw new Error(\`Invalid invoice item at line \${index+1}.\`);
       const taxable = round(quantity*unitPrice*(1-discount/100));
       const tax = round(taxable*rate/100);
       const cgst = isIntra ? round(tax/2) : 0;
@@ -506,7 +510,8 @@ app.post('/api/invoices', async (c) => {
       const total = round(taxable+tax+cess);
       return {id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit || 'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:taxable,gstRate:rate,cgst,sgst,igst,cess,lineTotal:total};
     });
-    const totals = computed.reduce((acc,item)=>({taxable:acc.taxable+item.taxableValue,cgst:acc.cgst+item.cgst,sgst:acc.sgst+item.sgst,igst:acc.igst+item.igst,cess:acc.cess+item.cess,total:acc.total+item.lineTotal}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0});
+    const rawTotals = computed.reduce((acc,item)=>({taxable:acc.taxable+item.taxableValue,cgst:acc.cgst+item.cgst,sgst:acc.sgst+item.sgst,igst:acc.igst+item.igst,cess:acc.cess+item.cess,total:acc.total+item.lineTotal}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0});
+    const totals={taxable:round(rawTotals.taxable),cgst:round(rawTotals.cgst),sgst:round(rawTotals.sgst),igst:round(rawTotals.igst),cess:round(rawTotals.cess),total:round(rawTotals.total)};
     const timestamp=nowIso(), invoiceId=newId('inv');
     const statements = [
       c.env.DB.prepare('INSERT INTO invoices (id,organization_id,gst_registration_id,invoice_number,document_type,invoice_date,place_of_supply,buyer_gstin,buyer_name,buyer_address,buyer_state_code,reverse_charge,notes,status,taxable_value,cgst,sgst,igst,cess,grand_total,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -640,7 +645,7 @@ app.post('/api/accountant/clients', async (c) => {
     const auth=c.get('auth');
     const body=await c.req.json<{organizationId:string;clientName:string;clientGstin:string;clientEmail:string;clientMobile?:string;clientStateCode:string}>();
     const gstin=String(body.clientGstin || '').trim().toUpperCase(), email=String(body.clientEmail || '').trim().toLowerCase();
-    if(!body.organizationId || String(body.clientName || '').trim().length<2 || !gstinPattern.test(gstin) || !emailPattern.test(email) || !/^\d{2}$/.test(body.clientStateCode || '') || gstin.slice(0,2)!==body.clientStateCode) {
+    if(!body.organizationId || String(body.clientName || '').trim().length<2 || !gstinPattern.test(gstin) || !emailPattern.test(email) || !gstStateCodes.has(body.clientStateCode || '') || gstin.slice(0,2)!==body.clientStateCode) {
       return c.json({success:false,error:'Provide a valid client name, GSTIN, email and matching state code.'},400);
     }
     const owner=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='accountant' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
