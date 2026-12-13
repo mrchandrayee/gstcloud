@@ -13,7 +13,7 @@ import { useWorkspaceStore } from "@/lib/workspace-store"
 import { ArrowLeft, CheckCircle2, Truck } from "lucide-react"
 
 type Invoice={id:string;invoice_number:string;invoice_date:string;status:string;grand_total:number}
-type Draft={id:string;status:string;documentNumber:string;distanceKm:number}
+type Draft={id:string;status:string;documentNumber:string;distanceKm:number;consignmentValue:number;threshold:{generalThresholdInr:number;exceedsGeneralThreshold:boolean;determination:'REVIEW_REQUIRED';note:string}}
 
 export default function CreateEwayBillPage(){
   const organizationId=useWorkspaceStore((state)=>state.activeWorkspace?.membership.organizationId)
@@ -53,7 +53,7 @@ export default function CreateEwayBillPage(){
       <PageHeader title="Create E-Way Bill draft" subtitle="Prepare and save the transport details. This does not submit to NIC."/>
       <div className="mx-auto max-w-2xl rounded-xl border border-gray-200 bg-white p-6">
         {error&&<Alert variant="error" className="mb-4">{error}</Alert>}
-        {draft?<div className="space-y-4"><CheckCircle2 className="h-10 w-10 text-emerald-600"/><h2 className="text-xl font-bold">Draft saved</h2><p className="text-sm text-gray-500">Draft ID: {draft.id} · Document: {draft.documentNumber} · {draft.distanceKm} km</p><Alert variant="warning">The NIC/GSP adapter is not configured. No E-Way Bill number has been issued, and no government submission has occurred.</Alert><div className="flex gap-3"><Link href="/business/eway-bills"><Button>View drafts</Button></Link><Button variant="outline" onClick={()=>setDraft(null)}>Create another</Button></div></div>:<form onSubmit={submit} className="space-y-4">
+        {draft?<div className="space-y-4"><CheckCircle2 className="h-10 w-10 text-emerald-600"/><h2 className="text-xl font-bold">Draft saved</h2><p className="text-sm text-gray-500">Draft ID: {draft.id} · Document: {draft.documentNumber} · {draft.distanceKm} km · Invoice value ₹{draft.consignmentValue.toLocaleString('en-IN')}</p><Alert variant="warning">General ₹50,000 Rule 138 threshold: {draft.threshold.exceedsGeneralThreshold?'exceeded':'not exceeded'}. This is an advisory only; verify exceptions, exemptions and State notifications before movement.</Alert><Alert variant="warning">The NIC/GSP adapter is not configured. No E-Way Bill number has been issued, and no government submission has occurred.</Alert><div className="flex gap-3"><Link href="/business/eway-bills"><Button>View drafts</Button></Link><Button variant="outline" onClick={()=>setDraft(null)}>Create another</Button></div></div>:<form onSubmit={submit} className="space-y-4">
           <div className="mb-2 flex items-center gap-2"><Truck className="h-5 w-5 text-blue-600"/><h2 className="font-semibold">Transport document</h2></div>
           <Select label="Issued invoice" required value={invoiceId} onChange={(event)=>setInvoiceId(event.target.value)} options={[{value:"",label:loading?"Loading invoices…":"Select issued invoice"},...invoices.map((invoice)=>({value:invoice.id,label:`${invoice.invoice_number} · ${invoice.invoice_date}`}))]}/>
           {!loading&&invoices.length===0&&<Alert variant="info">There are no issued invoices available. Create and issue an invoice record first.</Alert>}

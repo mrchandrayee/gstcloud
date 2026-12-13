@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck",
     "db:migrate:local": "wrangler d1 migrations apply iapfsaigstdb --local",
-    "db:migrate:remote": "wrangler d1 migrations apply iapfsaigstdb --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply iapfsaigstdb --remote",
+    "test:compliance": "rm -rf .test-build && tsc src/services/gst-compliance.ts --target ES2022 --module commonjs --outDir .test-build --strict && node --test test/gst-compliance.test.cjs && rm -rf .test-build"
   },
   "dependencies": {
     "drizzle-orm": "^0.38.3",

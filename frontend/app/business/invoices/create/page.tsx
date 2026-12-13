@@ -13,14 +13,14 @@ import { apiRequest } from "@/lib/api"
 import { useWorkspaceStore } from "@/lib/workspace-store"
 import { formatCurrency } from "@/lib/utils"
 import { Plus, Trash2, ArrowLeft, CheckCircle2 } from "lucide-react"
-import { GST_STATES,GST_RATES } from "@/lib/gst-reference"
+import { GST_STATES } from "@/lib/gst-reference"
 
 type GstinRecord = { id: string; gstin: string; legal_name: string; state_code: string; status: string }
-type LineItem = { description: string; hsnSac: string; quantity: number; unit: string; unitPrice: number; discountPercent: number; gstRate: number; cess: number }
+type LineItem = { description: string; hsnSac: string; quantity: number; unit: string; unitPrice: number; discountPercent: number; gstRate: number | null; cess: number }
 type CreatedInvoice = { id: string; invoiceNumber: string; status: string; grandTotal: number }
 
 const states = GST_STATES
-const blankItem = (): LineItem => ({description:"",hsnSac:"",quantity:1,unit:"NOS",unitPrice:0,discountPercent:0,gstRate:18,cess:0})
+const blankItem = (): LineItem => ({description:"",hsnSac:"",quantity:1,unit:"NOS",unitPrice:0,discountPercent:0,gstRate:null,cess:0})
 
 export default function CreateInvoicePage() {
   const router = useRouter()
@@ -65,18 +65,21 @@ export default function CreateInvoicePage() {
   const isIntraState = Boolean(supplier && placeOfSupply && supplier.state_code === placeOfSupply)
   const totals = useMemo(() => items.reduce((acc,item) => {
     const taxable = Math.round(item.quantity * item.unitPrice * (1-item.discountPercent/100) * 100) / 100
-    const tax = Math.round(taxable * item.gstRate) / 100
+    const tax = item.gstRate === null ? 0 : Math.round(taxable * item.gstRate) / 100
     const cgst = isIntraState ? Math.round(tax/2*100)/100 : 0
     const sgst = isIntraState ? Math.round((tax-cgst)*100)/100 : 0
     const igst = isIntraState ? 0 : tax
     return {taxable:acc.taxable+taxable,cgst:acc.cgst+cgst,sgst:acc.sgst+sgst,igst:acc.igst+igst,cess:acc.cess+item.cess,total:acc.total+taxable+tax+item.cess}
   },{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0}),[items,isIntraState])
 
+  const hasUnselectedTaxRate = items.some((item) => item.gstRate === null)
+
   const updateItem = (index:number, patch:Partial<LineItem>) => setItems((current)=>current.map((item,i)=>i===index?{...item,...patch}:item))
 
   const saveDraft = async (event:React.FormEvent) => {
     event.preventDefault()
     if (!organizationId || !supplier) { setError("Add and select a GSTIN before creating an invoice."); return }
+    if (hasUnselectedTaxRate) { setError("Select the applicable GST rate for every line after checking the current CBIC HSN/SAC rate schedule."); return }
     setSubmitting(true)
     setError("")
     try {
@@ -139,7 +142,7 @@ export default function CreateInvoicePage() {
             {loadingGstins ? <p className="text-sm text-gray-500">Loading organization GSTINs…</p> : gstins.length===0 ? <Alert variant="warning">No GSTIN is registered in this workspace yet. <Link href="/business/gstins/add" className="font-semibold underline">Add a GSTIN</Link> before creating an invoice.</Alert> : null}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Select label="Supplier GSTIN" required value={gstinId} onChange={(event)=>setGstinId(event.target.value)} options={[{value:"",label:"Select GSTIN"},...gstins.map((g)=>({value:g.id,label:`${g.gstin} — ${g.legal_name}`}))]} />
-              <Input label="Document number" required maxLength={40} value={invoiceNumber} onChange={(event)=>setInvoiceNumber(event.target.value)} placeholder="INV-2026-0001" />
+              <Input label="Document number (max 16 characters)" required maxLength={16} value={invoiceNumber} onChange={(event)=>setInvoiceNumber(event.target.value)} placeholder="INV-2026-0001" />
               <Input label="Document date" type="date" required value={invoiceDate} onChange={(event)=>setInvoiceDate(event.target.value)} />
               <Select label="Place of supply" required value={placeOfSupply} onChange={(event)=>setPlaceOfSupply(event.target.value)} options={[{value:"",label:"Select state"},...states]} />
               <Input label="Supplier state code" value={supplier?.state_code || ""} disabled />
@@ -167,12 +170,14 @@ export default function CreateInvoicePage() {
                     <Input label="Quantity" type="number" min="0.001" step="0.001" required value={String(item.quantity)} onChange={(event)=>updateItem(index,{quantity:Number(event.target.value)})} />
                     <Input label="Unit price (₹)" type="number" min="0" step="0.01" required value={String(item.unitPrice)} onChange={(event)=>updateItem(index,{unitPrice:Number(event.target.value)})} />
                     <Input label="Discount (%)" type="number" min="0" max="100" step="0.01" value={String(item.discountPercent)} onChange={(event)=>updateItem(index,{discountPercent:Number(event.target.value)})} />
-                    <Select label="GST rate" value={String(item.gstRate)} onChange={(event)=>updateItem(index,{gstRate:Number(event.target.value)})} options={GST_RATES} />
+                    <Input label="GST rate (%) — verify by HSN/SAC" type="number" min="0" max="100" step="0.001" required value={item.gstRate===null?"":String(item.gstRate)} onChange={(event)=>updateItem(index,{gstRate:event.target.value===""?null:Number(event.target.value)})} placeholder="Enter applicable rate" />
                     <Input label="Cess amount (₹)" type="number" min="0" step="0.01" value={String(item.cess)} onChange={(event)=>updateItem(index,{cess:Number(event.target.value)})} />
                   </div>
                 </div>
               ))}
             </div>
+            <Alert variant="warning" className="mt-4">GST rates depend on HSN/SAC classification, product/service description, conditions and current CBIC notifications. Enter the rate only after checking the official schedule; this software does not automatically certify rate applicability.</Alert>
+            {hasUnselectedTaxRate&&<Alert variant="warning" className="mt-3">Tax totals are provisional until a rate is selected for every line.</Alert>}
             <div className="mt-5 ml-auto max-w-sm space-y-2 border-t border-gray-100 pt-4 text-sm">
               <div className="flex justify-between"><span className="text-gray-500">Taxable value</span><strong>{formatCurrency(totals.taxable)}</strong></div>
               <div className="flex justify-between"><span className="text-gray-500">CGST</span><strong>{formatCurrency(totals.cgst)}</strong></div>

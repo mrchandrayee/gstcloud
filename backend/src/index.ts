@@ -3,6 +3,7 @@ import type { MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { createOpaqueToken, hashPassword, verifyPassword, sha256, sendTransactionalEmail, safeEmailHtml } from './services/security';
 import { cors } from 'hono/cors';
+import { calculateTaxComponents, ewayBillThresholdAdvisory, isValidInvoiceNumber, isB2CLInvoice, isValidGstRate } from './services/gst-compliance';
 
 export type Env = {
   DB: D1Database;
@@ -67,7 +68,7 @@ const newId = (prefix: string) => \`\${prefix}_\${crypto.randomUUID()}\`;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const gstinPattern = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const gstStateCodes = new Set(['01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','26','27','29','30','31','32','33','34','35','36','37','38']);
-const gstRates = new Set([0,0.1,0.25,1.5,3,5,6,12,18,28]);
+
 const isValidInvoiceDate = (value: string) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const parsed = new Date(value + 'T00:00:00.000Z'); return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === value && value <= nowIso().slice(0,10); };
 
 async function writeAudit(
@@ -508,9 +509,9 @@ app.post('/api/invoices', async (c) => {
     const body = await c.req.json<{
       organizationId:string;gstRegistrationId:string;invoiceNumber:string;documentType:'INV';
       invoiceDate:string;placeOfSupply:string;buyerGstin?:string;buyerName:string;buyerAddress?:string;buyerStateCode?:string;
-      reverseCharge?:boolean;notes?:string;items:Array<{description:string;hsnSac:string;quantity:number;unit:string;unitPrice:number;discountPercent?:number;gstRate:number;cess?:number}>;
+      reverseCharge?:boolean;notes?:string;items:Array<{description:string;hsnSac:string;quantity:number;unit:string;unitPrice:number;discountPercent?:number;gstRate?:number | null;cess?:number}>;
     }>();
-    if (!body.organizationId || !body.gstRegistrationId || !/^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber || '') ||
+    if (!body.organizationId || !body.gstRegistrationId || !isValidInvoiceNumber(body.invoiceNumber || '') ||
         !isValidInvoiceDate(body.invoiceDate || '') || !gstStateCodes.has(body.placeOfSupply || '') ||
         body.documentType !== 'INV' || body.reverseCharge === true || !String(body.buyerName || '').trim() ||
         !Array.isArray(body.items) || body.items.length<1 || body.items.length>500) {
@@ -528,14 +529,9 @@ app.post('/api/invoices', async (c) => {
     const round = (value:number) => Math.round((value + Number.EPSILON) * 100) / 100;
     const computed = body.items.map((item,index) => {
       const quantity = Number(item.quantity), unitPrice = Number(item.unitPrice), discount = Number(item.discountPercent || 0), rate = Number(item.gstRate), cess = Number(item.cess || 0);
-      if (!String(item.description || '').trim() || !/^(\d{4}|\d{6}|\d{8})$/.test(String(item.hsnSac || '').trim()) || !Number.isFinite(quantity) || quantity<=0 || quantity>1000000000 || !Number.isFinite(unitPrice) || unitPrice<0 || unitPrice>1000000000000 || !Number.isFinite(discount) || discount<0 || discount>100 || !Number.isFinite(rate) || !gstRates.has(rate) || !Number.isFinite(cess) || cess<0) throw new Error(\`Invalid invoice item at line \${index+1}.\`);
-      const taxable = round(quantity*unitPrice*(1-discount/100));
-      const tax = round(taxable*rate/100);
-      const cgst = isIntra ? round(tax/2) : 0;
-      const sgst = isIntra ? round(tax-cgst) : 0;
-      const igst = isIntra ? 0 : tax;
-      const total = round(taxable+tax+cess);
-      return {id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit || 'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:taxable,gstRate:rate,cgst,sgst,igst,cess,lineTotal:total};
+      if (!String(item.description || '').trim() || !/^(\d{4}|\d{6}|\d{8})$/.test(String(item.hsnSac || '').trim()) || !Number.isFinite(quantity) || quantity<=0 || quantity>1000000000 || !Number.isFinite(unitPrice) || unitPrice<0 || unitPrice>1000000000000 || !Number.isFinite(discount) || discount<0 || discount>100 || !isValidGstRate(rate) || item.gstRate === null || item.gstRate === undefined || !Number.isFinite(cess) || cess<0) throw new Error(\`Invalid invoice item at line \${index+1}.\`);
+      const amounts = calculateTaxComponents({quantity,unitPrice,discountPercent:discount,gstRate:rate,cess}, isIntra);
+      return {id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit || 'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:amounts.taxableValue,gstRate:rate,cgst:amounts.cgst,sgst:amounts.sgst,igst:amounts.igst,cess:amounts.cess,lineTotal:amounts.lineTotal};
     });
     const rawTotals = computed.reduce((acc,item)=>({taxable:acc.taxable+item.taxableValue,cgst:acc.cgst+item.cgst,sgst:acc.sgst+item.sgst,igst:acc.igst+item.igst,cess:acc.cess+item.cess,total:acc.total+item.lineTotal}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0});
     const totals={taxable:round(rawTotals.taxable),cgst:round(rawTotals.cgst),sgst:round(rawTotals.sgst),igst:round(rawTotals.igst),cess:round(rawTotals.cess),total:round(rawTotals.total)};
@@ -579,7 +575,7 @@ app.put('/api/invoices/:id', async (c) => {
     if(current.workspace_type!=='business'||!['owner','admin','accountant'].includes(current.role))return c.json({success:false,error:'Business invoice editing permission is required.'},403);
     if(current.status!=='DRAFT')return c.json({success:false,error:'Only draft invoices can be edited.'},409);
     if(body.organizationId!==current.organization_id)return c.json({success:false,error:'Invoice organization cannot be changed.'},400);
-    if(!body.gstRegistrationId||! /^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber||'')||!isValidInvoiceDate(body.invoiceDate||'')||!gstStateCodes.has(body.placeOfSupply||'')||body.documentType!=='INV'||body.reverseCharge===true||!String(body.buyerName||'').trim()||!Array.isArray(body.items)||body.items.length<1||body.items.length>500)return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
+    if(!body.gstRegistrationId||! isValidInvoiceNumber(body.invoiceNumber || '')||!isValidInvoiceDate(body.invoiceDate||'')||!gstStateCodes.has(body.placeOfSupply||'')||body.documentType!=='INV'||body.reverseCharge===true||!String(body.buyerName||'').trim()||!Array.isArray(body.items)||body.items.length<1||body.items.length>500)return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
     const supplier=await c.env.DB.prepare("SELECT g.id,g.state_code FROM gst_registrations g WHERE g.id=? AND g.organization_id=?").bind(body.gstRegistrationId,current.organization_id).first<{id:string;state_code:string}>();
     if(!supplier)return c.json({success:false,error:'Selected supplier GSTIN does not belong to this organization.'},400);
     const duplicate=await c.env.DB.prepare('SELECT id FROM invoices WHERE organization_id=? AND gst_registration_id=? AND invoice_number=? AND id<>?').bind(current.organization_id,body.gstRegistrationId,body.invoiceNumber,id).first();
@@ -590,9 +586,9 @@ app.put('/api/invoices/:id', async (c) => {
     const isIntra=supplier.state_code===body.placeOfSupply,round=(value:number)=>Math.round((value+Number.EPSILON)*100)/100;
     const computed=body.items.map((item,index)=>{
       const quantity=Number(item.quantity),unitPrice=Number(item.unitPrice),discount=Number(item.discountPercent||0),rate=Number(item.gstRate),cess=Number(item.cess||0);
-      if(!String(item.description||'').trim()||!/^(d{4}|d{6}|d{8})$/.test(String(item.hsnSac||'').trim())||!Number.isFinite(quantity)||quantity<=0||quantity>1000000000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>1000000000000||!Number.isFinite(discount)||discount<0||discount>100||!Number.isFinite(rate)||!gstRates.has(rate)||!Number.isFinite(cess)||cess<0)throw new Error(`Invalid invoice item at line ${index+1}.`);
-      const taxable=round(quantity*unitPrice*(1-discount/100)),tax=round(taxable*rate/100),cgst=isIntra?round(tax/2):0,sgst=isIntra?round(tax-cgst):0,igst=isIntra?0:tax,total=round(taxable+tax+cess);
-      return{id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit||'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:taxable,gstRate:rate,cgst,sgst,igst,cess,lineTotal:total};
+      if(!String(item.description||'').trim()||! /^(\\d{4}|\\d{6}|\\d{8})$/.test(String(item.hsnSac||'').trim())||!Number.isFinite(quantity)||quantity<=0||quantity>1000000000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>1000000000000||!Number.isFinite(discount)||discount<0||discount>100||!isValidGstRate(rate)||item.gstRate===null||item.gstRate===undefined||!Number.isFinite(cess)||cess<0)throw new Error(`Invalid invoice item at line ${index+1}.`);
+      const amounts=calculateTaxComponents({quantity,unitPrice,discountPercent:discount,gstRate:rate,cess},isIntra);
+      return{id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit||'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:amounts.taxableValue,gstRate:rate,cgst:amounts.cgst,sgst:amounts.sgst,igst:amounts.igst,cess:amounts.cess,lineTotal:amounts.lineTotal};
     });
     const raw=computed.reduce((acc,item)=>({taxable:acc.taxable+item.taxableValue,cgst:acc.cgst+item.cgst,sgst:acc.sgst+item.sgst,igst:acc.igst+item.igst,cess:acc.cess+item.cess,total:acc.total+item.lineTotal}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0});
     const totals={taxable:round(raw.taxable),cgst:round(raw.cgst),sgst:round(raw.sgst),igst:round(raw.igst),cess:round(raw.cess),total:round(raw.total)},timestamp=nowIso();
@@ -615,10 +611,9 @@ app.post('/api/invoices/:id/issue', async (c) => {
   if(!invoice) return c.json({success:false,error:'Invoice not found.'},404);
   if(invoice.workspace_type!=='business'||!['owner','admin','accountant'].includes(invoice.role))return c.json({success:false,error:'You do not have permission to issue invoices.'},403);
   if(invoice.status!=='DRAFT') return c.json({success:false,error:'Only draft invoices can be issued.'},409);
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE invoices SET status='ISSUED',updated_at=? WHERE id=? AND status='DRAFT'").bind(timestamp,id),
-    c.env.DB.prepare('INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('aud'),invoice.organization_id,auth.userId,'INVOICE_ISSUED','invoice',id,timestamp),
-  ]);
+  const issued=await c.env.DB.prepare("UPDATE invoices SET status='ISSUED',updated_at=? WHERE id=? AND status='DRAFT'").bind(timestamp,id).run();
+  if(!issued.meta.changes)return c.json({success:false,error:'Invoice status changed concurrently. Refresh and try again.'},409);
+  await writeAudit(c.env.DB,{organizationId:invoice.organization_id,userId:auth.userId,action:'INVOICE_ISSUED',entityType:'invoice',entityId:id});
   return c.json({success:true,message:'Invoice issued in the application. This does not generate an IRN or submit anything to GSTN.'});
 });
 
@@ -657,8 +652,8 @@ app.post('/api/eway-bills', async (c) => {
       return c.json({success:false,error:'For road transport, provide a vehicle number or transporter ID.'},400);
     }
     const invoice=await c.env.DB.prepare(
-      "SELECT i.id,i.organization_id,i.invoice_number,i.invoice_date,i.status,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE i.id=? AND i.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
-    ).bind(body.invoiceId,body.organizationId,auth.userId).first<{id:string;organization_id:string;invoice_number:string;invoice_date:string;status:string;role:string;workspace_type:string}>();
+      "SELECT i.id,i.organization_id,i.invoice_number,i.invoice_date,i.status,i.grand_total,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id JOIN organizations active_org ON active_org.id=m.organization_id AND active_org.status='ACTIVE' WHERE i.id=? AND i.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
+    ).bind(body.invoiceId,body.organizationId,auth.userId).first<{id:string;organization_id:string;invoice_number:string;invoice_date:string;status:string;grand_total:number;role:string;workspace_type:string}>();
     if(!invoice) return c.json({success:false,error:'Invoice not found in the selected organization.'},404);
     if(invoice.workspace_type!=='business'||!['owner','admin','accountant'].includes(invoice.role))return c.json({success:false,error:'Business invoice permissions are required to create an E-Way Bill draft.'},403);
     if(invoice.status==='DRAFT') return c.json({success:false,error:'Issue the invoice record before creating an e-way bill draft.'},409);
@@ -666,7 +661,8 @@ app.post('/api/eway-bills', async (c) => {
     await c.env.DB.prepare("INSERT INTO eway_bills (id,organization_id,invoice_id,document_number,document_date,supply_type,transport_mode,vehicle_number,transporter_id,transporter_name,distance_km,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
       .bind(id,body.organizationId,body.invoiceId,invoice.invoice_number,invoice.invoice_date,body.supplyType,body.transportMode,body.vehicleNumber?.trim() || null,body.transporterId?.trim() || null,body.transporterName?.trim() || null,distance,'DRAFT',auth.userId,timestamp,timestamp).run();
     await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'EWAY_BILL_DRAFT_CREATED',entityType:'eway_bill',entityId:id});
-    return c.json({success:true,ewayBill:{id,status:'DRAFT',documentNumber:invoice.invoice_number,distanceKm:distance},message:'E-way Bill draft saved. No NIC portal submission has been made.'},201);
+    const threshold=ewayBillThresholdAdvisory(Number(invoice.grand_total || 0));
+    return c.json({success:true,ewayBill:{id,status:'DRAFT',documentNumber:invoice.invoice_number,distanceKm:distance,consignmentValue:Number(invoice.grand_total || 0),threshold},message:'E-way Bill draft saved. The ₹50,000 threshold is a general rule only; exemptions and special cases must be checked. No NIC portal submission has been made.'},201);
   } catch(err) {
     return c.json({success:false,error:err instanceof Error?err.message:'Unable to save e-way bill draft.'},400);
   }
@@ -1043,7 +1039,7 @@ app.post('/api/returns/drafts', async (c) => {
     const invoices=[...invoiceMap.values()];
     const totals=invoices.reduce((acc,item)=>({taxable:acc.taxable+Number(item.header.taxable_value||0),cgst:acc.cgst+Number(item.header.cgst||0),sgst:acc.sgst+Number(item.header.sgst||0),igst:acc.igst+Number(item.header.igst||0),cess:acc.cess+Number(item.header.cess||0),grand:acc.grand+Number(item.header.grand_total||0)}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,grand:0});
     const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
-    const registeredRecipients=new Map<string,{gstin:string;invoices:Record<string,unknown>[]}>(),unregisteredMap=new Map<string,{placeOfSupply:string;rate:number;taxableValue:number;cgst:number;sgst:number;igst:number;cess:number}>(),hsnMap=new Map<string,{hsnSac:string;description:string;unit:string;quantity:number;taxableValue:number;cgst:number;sgst:number;igst:number;cess:number}>();
+    const registeredRecipients=new Map<string,{gstin:string;invoices:Record<string,unknown>[]}>(),unregisteredMap=new Map<string,{placeOfSupply:string;rate:number;taxableValue:number;cgst:number;sgst:number;igst:number;cess:number}>(),b2clInvoices:Record<string,unknown>[]=[],hsnMap=new Map<string,{recipientType:'B2B'|'B2C';hsnSac:string;description:string;unit:string;rate:number;quantity:number;taxableValue:number;cgst:number;sgst:number;igst:number;cess:number}>();
     const formatDate=(value:string)=>{const [year,month,day]=value.split('-');return day+'-'+month+'-'+year};
     for(const entry of invoices) {
       const h=entry.header;
@@ -1055,20 +1051,26 @@ app.post('/api/returns/drafts', async (c) => {
         const recipient=String(h.buyer_gstin),existing=registeredRecipients.get(recipient)||{gstin:recipient,invoices:[]};
         existing.invoices.push(invoiceSummary);registeredRecipients.set(recipient,existing);
       } else {
-        for(const item of entry.items) {
-          const key=String(h.place_of_supply)+'|'+Number(item.gst_rate||0),current=unregisteredMap.get(key)||{placeOfSupply:String(h.place_of_supply),rate:Number(item.gst_rate||0),taxableValue:0,cgst:0,sgst:0,igst:0,cess:0};
-          current.taxableValue+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);unregisteredMap.set(key,current);
+        const b2clThreshold=body.returnPeriod>='202408'?100000:250000;
+        if(isB2CLInvoice({returnPeriod:body.returnPeriod,supplierStateCode:gstin.state_code,placeOfSupply:String(h.place_of_supply),invoiceValue:Number(h.grand_total||0)})) {
+          b2clInvoices.push({...invoiceSummary,returnCategory:'B2CL',thresholdApplied:b2clThreshold});
+        } else {
+          for(const item of entry.items) {
+            const key=String(h.place_of_supply)+'|'+Number(item.gst_rate||0),current=unregisteredMap.get(key)||{placeOfSupply:String(h.place_of_supply),rate:Number(item.gst_rate||0),taxableValue:0,cgst:0,sgst:0,igst:0,cess:0};
+            current.taxableValue+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);unregisteredMap.set(key,current);
+          }
         }
       }
       for(const item of entry.items) {
-        const code=String(item.hsn_sac),current=hsnMap.get(code)||{hsnSac:code,description:String(item.description),unit:String(item.unit),quantity:0,taxableValue:0,cgst:0,sgst:0,igst:0,cess:0};
-        current.quantity+=Number(item.quantity||0);current.taxableValue+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);hsnMap.set(code,current);
+        const code=String(item.hsn_sac),rate=Number(item.gst_rate||0),recipientType=h.buyer_gstin?'B2B':'B2C',key=recipientType+'|'+code+'|'+rate+'|'+String(item.unit);
+        const current=hsnMap.get(key)||{recipientType,hsnSac:code,description:String(item.description),unit:String(item.unit),rate,quantity:0,taxableValue:0,cgst:0,sgst:0,igst:0,cess:0};
+        current.quantity+=Number(item.quantity||0);current.taxableValue+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);hsnMap.set(key,current);
       }
     }
     const taxSummary={taxableValue:round(totals.taxable),cgst:round(totals.cgst),sgst:round(totals.sgst),igst:round(totals.igst),cess:round(totals.cess),totalTax:round(totals.cgst+totals.sgst+totals.igst+totals.cess),invoiceValue:round(totals.grand)};
     const source={invoiceCount:invoices.length,periodStart:from,periodEnd:to,selection:'Issued local invoice records only'};
     const limitations=['This is an internal preparation summary, not an official GSTN offline-tool JSON or filing payload.','No GSTN, IRP or GSP submission has been made.','HSN/SAC validity, statutory tax-rate applicability, exemptions, special place-of-supply rules and return-table thresholds have not been independently verified.','Purchase register, GSTR-2B, input tax credit, reverse charge, credit/debit notes, exports, advances and amendments are not included.','Review and reconcile all source invoices with applicable GST law and the official portal before filing.'];
-    const salesRegister={registeredRecipients:[...registeredRecipients.values()],unregisteredSupplies:[...unregisteredMap.values()].map(item=>({...item,taxableValue:round(item.taxableValue),cgst:round(item.cgst),sgst:round(item.sgst),igst:round(item.igst),cess:round(item.cess)})),hsnSummary:[...hsnMap.values()].map(item=>({...item,quantity:round(item.quantity),taxableValue:round(item.taxableValue),cgst:round(item.cgst),sgst:round(item.sgst),igst:round(item.igst),cess:round(item.cess)}))};
+    const salesRegister={registeredRecipients:[...registeredRecipients.values()],b2cLargeInvoices:b2clInvoices,unregisteredSupplies:[...unregisteredMap.values()].map(item=>({...item,taxableValue:round(item.taxableValue),cgst:round(item.cgst),sgst:round(item.sgst),igst:round(item.igst),cess:round(item.cess)})),hsnSummary:[...hsnMap.values()].map(item=>({...item,quantity:round(item.quantity),taxableValue:round(item.taxableValue),cgst:round(item.cgst),sgst:round(item.sgst),igst:round(item.igst),cess:round(item.cess)}))};
     const payload=body.returnType==='GSTR1'
       ? {schemaVersion:'iapfsai.gst-return-preparation.v1',returnType:'GSTR1',gstin:gstin.gstin,returnPeriod:body.returnPeriod,source,salesRegister,taxSummary,limitations,draftOnly:true}
       : {schemaVersion:'iapfsai.gst-return-preparation.v1',returnType:'GSTR3B',gstin:gstin.gstin,returnPeriod:body.returnPeriod,source,outwardTaxSummary:taxSummary,limitations,draftOnly:true};
