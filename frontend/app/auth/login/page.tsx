@@ -84,15 +84,15 @@ export default function LoginPage() {
             GST Infrastructure<br />for Modern India
           </h1>
           <p className="text-blue-200 text-lg mb-10">
-            E-Invoicing, API integration, and compliance management — all in one platform.
+            GST records, invoice preparation and accountant collaboration in one workspace.
           </p>
 
           {/* Feature points */}
           <div className="space-y-4">
             {[
-              { icon: Zap, text: "Generate e-invoices with IRN in under 2 seconds" },
-              { icon: ArrowRight, text: "REST APIs for seamless ERP and software integration" },
-              { icon: Shield, text: "Trusted by 1,000+ businesses across India" },
+              { icon: Zap, text: "Create and manage GST invoice records" },
+              { icon: ArrowRight, text: "Read-only GSTIN and invoice APIs for ERP integrations" },
+              { icon: Shield, text: "Prepare invoice-backed GSTR-1 and GSTR-3B drafts" },
             ].map((f, i) => (
               <div key={i} className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center shrink-0">
@@ -104,20 +104,8 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Testimonial */}
-        <div className="relative z-10 bg-white/10 backdrop-blur rounded-2xl p-5">
-          <p className="text-white italic text-sm leading-relaxed">
-            &ldquo;IAPFSAI GST Cloud cut our invoice processing from 2 days to 2 minutes. The API integration was seamless.&rdquo;
-          </p>
-          <div className="flex items-center gap-3 mt-3">
-            <div className="w-8 h-8 bg-white/20 rounded-full flex items-center justify-center text-white text-xs font-bold">
-              RM
-            </div>
-            <div>
-              <p className="text-white text-sm font-semibold">Rajesh Mehta</p>
-              <p className="text-blue-200 text-xs">CFO, Global Traders Pvt Ltd</p>
-            </div>
-          </div>
+        <div className="relative z-10 rounded-2xl border border-white/10 bg-white/10 p-5">
+          <p className="text-sm leading-relaxed text-blue-100">Government GSTN, IRP and NIC submissions are not yet connected. The application clearly distinguishes saved internal records from statutory filings.</p>
         </div>
       </div>
 
@@ -136,7 +124,7 @@ export default function LoginPage() {
           <p className="text-sm text-gray-500 mb-6">
             Don&apos;t have an account?{" "}
             <Link href="/auth/register" className="text-blue-600 hover:text-blue-700 font-medium">
-              Create one free
+              Create an account
             </Link>
           </p>
 
