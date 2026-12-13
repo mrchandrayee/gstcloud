@@ -38,6 +38,7 @@ export default function CreateInvoicePage() {
   const [buyerStateCode,setBuyerStateCode] = useState("")
   const [buyerAddress,setBuyerAddress] = useState("")
   const [notes,setNotes] = useState("")
+  const [reverseCharge,setReverseCharge] = useState(false)
   const [items,setItems] = useState<LineItem[]>([blankItem()])
   const [loadingGstins,setLoadingGstins] = useState(true)
   const [submitting,setSubmitting] = useState(false)
@@ -94,6 +95,7 @@ export default function CreateInvoicePage() {
           buyerName,
           buyerAddress:buyerAddress || undefined,
           buyerStateCode:buyerStateCode || placeOfSupply,
+          reverseCharge,
           notes:notes || undefined,
           items,
         },
@@ -154,6 +156,7 @@ export default function CreateInvoicePage() {
               <Input label="Buyer GSTIN (optional)" value={buyerGstin} maxLength={15} onChange={(event)=>setBuyerGstin(event.target.value.toUpperCase())} />
               <Select label="Buyer state code" value={buyerStateCode} onChange={(event)=>setBuyerStateCode(event.target.value)} options={[{value:"",label:"Same as place of supply"},...states]} />
               <Input label="Buyer address" value={buyerAddress} onChange={(event)=>setBuyerAddress(event.target.value)} />
+               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reverseCharge} onChange={(event)=>setReverseCharge(event.target.checked)}/>Reverse charge applicable</label>
             </div>
           </section>
           <section className="rounded-xl border border-gray-200 bg-white p-5">
