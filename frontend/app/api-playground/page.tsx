@@ -1,5 +1,5 @@
-import ApiExplorerPage from "@/app/api-explorer/page"
+import { redirect } from "next/navigation"
 
-export default function ApiPlaygroundPage() {
-  return <ApiExplorerPage />
+export default function LegacyRouteRedirect(){
+  redirect("/developer/playground")
 }
