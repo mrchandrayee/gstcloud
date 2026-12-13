@@ -45,6 +45,9 @@ interface ParsedTx {
 
 interface AnalysisResponse {
   success: boolean
+  analysisMode?: string
+  filingReady?: boolean
+  warnings?: string[]
   fullStatement: {
     metadata: {
       bankName: string
@@ -89,7 +92,9 @@ interface AnalysisResponse {
   gstr3bSummary: any
 }
 
-// Axis Bank Statement Sample Text (Exact user statement for 1-click test)
+const GST_API_BASE_URL = process.env.NEXT_PUBLIC_GST_API_URL || "https://gstapi.iapfsai.com"
+
+// Axis Bank Statement Sample Text (demo data for parser testing)
 const SAMPLE_AXIS_CSV = `Name :- IAPFSAI TECHNOLOGIES PRIVATE LIMITED
 Statement of Account No - 925020038643888 for the period (From : 01/11/2026 To : 27/11/2026)
 S.NO,Transaction Date (dd/mm/yyyy),Value Date (dd/mm/yyyy),Particulars,Amount(INR),Debit/Credit,Balance(INR),Cheque Number,Branch Name(SOL)
@@ -169,7 +174,7 @@ export default function BankToGstReturnsPage() {
 
     try {
       // Connect to Hono Edge API
-      const res = await fetch("https://gstapi.iapfsai.com/api/bank-parser/analyze", {
+      const res = await fetch(`${GST_API_BASE_URL}/api/bank-parser/analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -215,7 +220,7 @@ export default function BankToGstReturnsPage() {
         transactions: result.fullStatement.transactions,
       }
 
-      const res = await fetch("https://gstapi.iapfsai.com/api/statements/save", {
+      const res = await fetch(`${GST_API_BASE_URL}/api/statements/save`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -443,6 +448,15 @@ export default function BankToGstReturnsPage() {
               </div>
             </div>
 
+            {result.warnings?.length ? (
+              <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+                <h3 className="font-semibold text-sm">Important — this analysis is not filing-ready</h3>
+                <ul className="mt-2 list-disc pl-5 space-y-1 text-xs leading-relaxed">
+                  {result.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                </ul>
+              </div>
+            ) : null}
+
             {/* Action Bar & Return Status Banner */}
             <div className={`p-4 rounded-xl border flex flex-col md:flex-row items-center justify-between gap-4 ${
               activeData.summary.isNil
@@ -457,12 +471,10 @@ export default function BankToGstReturnsPage() {
                 </div>
                 <div>
                   <h4 className="font-bold text-base">
-                    {activeData.summary.isNil ? "NIL Return Applicable for this Period" : "Regular Return Ready for Filing"}
+                    "Indicative GST Summary — Review Required"
                   </h4>
                   <p className="text-xs opacity-90">
-                    {filterRegistrationDate
-                      ? "17 Nov se 30 Nov ke beech sales turnover ₹0.00 hai. GST portal par Nil Return tick karke file karein."
-                      : "Full bank statement processed. Review GSTR-1 and GSTR-3B tabs below."}
+                    "Bank-statement classification is only an estimate. This screen does not determine whether a Nil or regular GST return is legally due."
                   </p>
                 </div>
               </div>
@@ -470,7 +482,7 @@ export default function BankToGstReturnsPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <Button onClick={downloadGstr1Json} className="bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm">
                   <Download className="w-4 h-4 mr-1.5" />
-                  Download GSTR-1 JSON
+                  Download Draft JSON
                 </Button>
                 <Button
                   variant="outline"
@@ -504,7 +516,7 @@ export default function BankToGstReturnsPage() {
                       : "border-transparent text-gray-500 hover:text-gray-700"
                   }`}
                 >
-                  GSTR-1 (Offline Portal JSON)
+                  GSTR-1 Estimate (Not for filing)
                 </button>
                 <button
                   onClick={() => setActiveTab("gstr3b")}
