@@ -15,8 +15,8 @@
   "vars": {
     "ENVIRONMENT": "production",
     "APP_NAME": "IAPFSAI GST Serverless Core",
-    "ALLOWED_ORIGINS": "https://gst.iapfsai.com,http://localhost:3000,http://127.0.0.1:3000",
-    "APP_NAME": "IAPFSAI GST Serverless Core"
+    "APP_BASE_URL": "https://gst.iapfsai.com",
+    "ALLOWED_ORIGINS": "https://gst.iapfsai.com,http://localhost:3000,http://127.0.0.1:3000"
   },
   "d1_databases": [
     {
