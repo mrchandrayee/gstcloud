@@ -12,7 +12,6 @@ const wsConfig: Record<WorkspaceType, { icon: React.ElementType; color: string; 
   accountant: { icon: Users,     color: "text-green-600",  bgColor: "bg-green-50",  borderColor: "border-green-200",  label: "Accountant", description: "Multi-client CA workspace" },
   developer:  { icon: Code,      color: "text-purple-600", bgColor: "bg-purple-50", borderColor: "border-purple-200", label: "Developer",  description: "API console & integration tools" },
   admin:      { icon: Shield,    color: "text-slate-600",  bgColor: "bg-slate-50",  borderColor: "border-slate-200",  label: "Admin",      description: "Platform administration" },
-  partner:    { icon: Building2, color: "text-indigo-600", bgColor: "bg-indigo-50", borderColor: "border-indigo-200", label: "Partner",    description: "Partner & reseller console" },
 }
 
 const planLabels: Record<string, string> = {
@@ -24,7 +23,6 @@ const defaultPaths: Record<WorkspaceType, string> = {
   accountant: "/accountant/dashboard",
   developer: "/developer/dashboard",
   admin: "/admin/dashboard",
-  partner: "/partner/dashboard",
 }
 
 export default function WorkspaceSelectPage() {
