@@ -1,4 +1,7 @@
 import { Hono } from 'hono';
+import type { MiddlewareHandler } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { createOpaqueToken, hashPassword, verifyPassword, sha256, sendTransactionalEmail, safeEmailHtml } from './services/security';
 import { cors } from 'hono/cors';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from './db/schema';
@@ -11,9 +14,17 @@ export type Env = {
   ENVIRONMENT: string;
   APP_NAME: string;
   ALLOWED_ORIGINS?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  APP_BASE_URL?: string;
+  GST_GSP_BASE_URL?: string;
+  GST_GSP_CLIENT_ID?: string;
+  GST_GSP_CLIENT_SECRET?: string;
 };
 
-const app = new Hono<{ Bindings: Env }>();
+type SessionUser = { userId: string; email: string; fullName: string; sessionId: string };
+type AppEnv = { Bindings: Env; Variables: { auth: SessionUser } };
+const app = new Hono<AppEnv>();
 
 // CORS is restricted to explicitly configured origins. Never reflect arbitrary origins
 // when credentials are enabled.
@@ -270,5 +281,407 @@ app.post('/api/statements/save', async (c) => {
     return c.json({ success: false, error: message }, 500);
   }
 });
+
+
+
+// -----------------------------------------------------------------------------
+// Real identity, tenant isolation and core business APIs.
+// All private records are scoped to the authenticated user's active memberships.
+// -----------------------------------------------------------------------------
+const nowIso = () => new Date().toISOString();
+const newId = (prefix: string) => \`\${prefix}_\${crypto.randomUUID()}\`;
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const gstinPattern = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+async function writeAudit(
+  db: D1Database,
+  input: { organizationId?: string | null; userId?: string | null; action: string; entityType: string; entityId?: string | null; metadata?: unknown; ip?: string | null; userAgent?: string | null }
+) {
+  await db.prepare(
+    'INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata, ip_address, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(newId('aud'), input.organizationId ?? null, input.userId ?? null, input.action, input.entityType, input.entityId ?? null, input.metadata ? JSON.stringify(input.metadata) : null, input.ip ?? null, input.userAgent ?? null, nowIso()).run();
+}
+
+async function loadSession(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promise<SessionUser | null> {
+  const cookieToken = getCookie(c, 'iapfsai_session');
+  const authHeader = c.req.header('Authorization');
+  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const token = cookieToken || bearer;
+  if (!token) return null;
+  const tokenHash = await sha256(token);
+  const row = await c.env.DB.prepare(
+    "SELECT s.id AS session_id, u.id AS user_id, u.email, u.full_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'ACTIVE' AND u.email_verified_at IS NOT NULL LIMIT 1"
+  ).bind(tokenHash, nowIso()).first<{ session_id: string; user_id: string; email: string; full_name: string }>();
+  if (!row) return null;
+  return { sessionId: row.session_id, userId: row.user_id, email: row.email, fullName: row.full_name };
+}
+
+const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const auth = await loadSession(c);
+  if (!auth) return c.json({ success: false, code: 'UNAUTHENTICATED', error: 'Please sign in to continue.' }, 401);
+  c.set('auth', auth);
+  await next();
+};
+
+async function sendAuthLink(c: Parameters<MiddlewareHandler<AppEnv>>[0], email: string, token: string, purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD') {
+  const baseUrl = (c.env.APP_BASE_URL || 'https://gst.iapfsai.com').replace(/\/$/, '');
+  const path = purpose === 'VERIFY_EMAIL' ? '/auth/verify-email' : '/auth/reset-password';
+  const url = \`\${baseUrl}\${path}?token=\${encodeURIComponent(token)}\`;
+  const title = purpose === 'VERIFY_EMAIL' ? 'Verify your IAPFSAI GST Cloud email' : 'Reset your IAPFSAI GST Cloud password';
+  const message = purpose === 'VERIFY_EMAIL' ? 'Confirm your email address to activate your account.' : 'Use this secure, single-use link to reset your password.';
+  return sendTransactionalEmail(c.env, email, title, safeEmailHtml(title, message, url));
+}
+
+app.post('/api/auth/register', async (c) => {
+  try {
+    const body = await c.req.json<{
+      fullName: string; email: string; mobile: string; password: string;
+      workspaceType: 'business' | 'accountant' | 'developer';
+      organizationName: string; stateCode: string; gstin?: string;
+    }>();
+    const fullName = String(body.fullName || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const mobile = String(body.mobile || '').replace(/\D/g, '');
+    const organizationName = String(body.organizationName || '').trim();
+    const workspaceType = body.workspaceType;
+    const stateCode = String(body.stateCode || '');
+    const gstin = String(body.gstin || '').trim().toUpperCase();
+    if (fullName.length < 2 || fullName.length > 100) return c.json({ success: false, error: 'Enter a valid full name.' }, 400);
+    if (!emailPattern.test(email) || email.length > 254) return c.json({ success: false, error: 'Enter a valid email address.' }, 400);
+    if (mobile.length < 10 || mobile.length > 15) return c.json({ success: false, error: 'Enter a valid mobile number.' }, 400);
+    if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) return c.json({ success: false, error: 'Password must contain at least 12 characters.' }, 400);
+    if (!['business', 'accountant', 'developer'].includes(workspaceType)) return c.json({ success: false, error: 'Choose a valid workspace type.' }, 400);
+    if (organizationName.length < 2 || organizationName.length > 150) return c.json({ success: false, error: 'Enter a valid organization name.' }, 400);
+    if (!/^\d{2}$/.test(stateCode)) return c.json({ success: false, error: 'Choose a valid GST state code.' }, 400);
+    if (gstin && (!gstinPattern.test(gstin) || gstin.slice(0, 2) !== stateCode)) return c.json({ success: false, error: 'GSTIN format or state code is invalid.' }, 400);
+    const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').bind(email).first<{ id: string }>();
+    if (existing) return c.json({ success: false, error: 'An account with this email already exists.' }, 409);
+
+    const userId = newId('usr');
+    const orgId = newId('org');
+    const membershipId = newId('mem');
+    const timestamp = nowIso();
+    const passwordHash = await hashPassword(body.password);
+    const role = workspaceType === 'accountant' ? 'principal' : 'owner';
+    const statements = [
+      c.env.DB.prepare('INSERT INTO users (id,email,full_name,mobile,password_hash,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(userId,email,fullName,mobile,passwordHash,'ACTIVE',timestamp,timestamp),
+      c.env.DB.prepare('INSERT INTO organizations (id,name,legal_name,workspace_type,state_code,plan,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').bind(orgId,organizationName,organizationName,workspaceType,stateCode,'free','ACTIVE',timestamp,timestamp),
+      c.env.DB.prepare('INSERT INTO memberships (id,user_id,organization_id,workspace_type,role,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(membershipId,userId,orgId,workspaceType,role,'ACTIVE',timestamp),
+    ];
+    if (gstin) statements.push(c.env.DB.prepare('INSERT INTO gst_registrations (id,organization_id,gstin,legal_name,state_code,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(newId('gst'),orgId,gstin,organizationName,stateCode,'UNVERIFIED',timestamp,timestamp));
+    await c.env.DB.batch(statements);
+
+    const rawToken = createOpaqueToken();
+    await c.env.DB.prepare("INSERT INTO auth_tokens (id,user_id,token_hash,purpose,expires_at,created_at) VALUES (?,?,?,?,?,?)")
+      .bind(newId('tok'),userId,await sha256(rawToken),'VERIFY_EMAIL',new Date(Date.now()+24*60*60*1000).toISOString(),timestamp).run();
+    const delivery = await sendAuthLink(c,email,rawToken,'VERIFY_EMAIL');
+    await writeAudit(c.env.DB,{organizationId:orgId,userId,action:'ACCOUNT_REGISTERED',entityType:'user',entityId:userId,ip:c.req.header('CF-Connecting-IP') || null,userAgent:c.req.header('User-Agent') || null});
+    return c.json({
+      success: true,
+      accountCreated: true,
+      emailVerificationRequired: true,
+      emailDelivery: delivery.sent ? 'sent' : delivery.reason === 'NOT_CONFIGURED' ? 'not_configured' : 'failed',
+      message: delivery.sent
+        ? 'Account created. Check your email to verify the address before signing in.'
+        : 'Account created but verification email could not be delivered. Configure the transactional email provider and request a new verification email.',
+    }, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to create account.';
+    return c.json({ success: false, error: message }, 500);
+  }
+});
+
+app.post('/api/auth/login', async (c) => {
+  try {
+    const body = await c.req.json<{ email: string; password: string }>();
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!emailPattern.test(email) || typeof body.password !== 'string' || !body.password) return c.json({ success: false, error: 'Enter a valid email and password.' }, 400);
+    const user = await c.env.DB.prepare("SELECT id,email,full_name,password_hash,email_verified_at,status FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
+      .bind(email).first<{id:string;email:string;full_name:string;password_hash:string;email_verified_at:string|null;status:string}>();
+    if (!user || user.status !== 'ACTIVE' || !(await verifyPassword(body.password,user.password_hash))) {
+      return c.json({ success: false, error: 'Email or password is incorrect.' }, 401);
+    }
+    if (!user.email_verified_at) return c.json({ success: false, code: 'EMAIL_NOT_VERIFIED', error: 'Verify your email address before signing in.' }, 403);
+    const rawToken = createOpaqueToken();
+    const timestamp = nowIso();
+    const sessionId = newId('ses');
+    const expiresAt = new Date(Date.now()+30*24*60*60*1000).toISOString();
+    await c.env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at,last_seen_at) VALUES (?,?,?,?,?,?)')
+      .bind(sessionId,user.id,await sha256(rawToken),expiresAt,timestamp,timestamp).run();
+    setCookie(c,'iapfsai_session',rawToken,{httpOnly:true,secure:new URL(c.req.url).protocol==='https:',sameSite:'Lax',path:'/',maxAge:30*24*60*60});
+    await writeAudit(c.env.DB,{userId:user.id,action:'LOGIN',entityType:'session',entityId:sessionId,ip:c.req.header('CF-Connecting-IP') || null,userAgent:c.req.header('User-Agent') || null});
+    return c.json({success:true,user:{id:user.id,email:user.email,name:user.full_name}});
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to sign in.';
+    return c.json({success:false,error:message},500);
+  }
+});
+
+app.post('/api/auth/logout', async (c) => {
+  const token = getCookie(c,'iapfsai_session') || (c.req.header('Authorization')?.startsWith('Bearer ') ? c.req.header('Authorization')!.slice(7).trim() : '');
+  if (token) await c.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+  deleteCookie(c,'iapfsai_session',{path:'/'});
+  return c.json({success:true});
+});
+
+app.post('/api/auth/verify-email', async (c) => {
+  try {
+    const body = await c.req.json<{token:string}>();
+    if (!body.token) return c.json({success:false,error:'Verification token is required.'},400);
+    const tokenHash = await sha256(body.token);
+    const row = await c.env.DB.prepare("SELECT id,user_id FROM auth_tokens WHERE token_hash=? AND purpose='VERIFY_EMAIL' AND used_at IS NULL AND expires_at>? LIMIT 1")
+      .bind(tokenHash,nowIso()).first<{id:string;user_id:string}>();
+    if (!row) return c.json({success:false,error:'This verification link is invalid or expired. Request a new one.'},400);
+    const timestamp = nowIso();
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET email_verified_at=?,updated_at=? WHERE id=?').bind(timestamp,timestamp,row.user_id),
+      c.env.DB.prepare('UPDATE auth_tokens SET used_at=? WHERE id=?').bind(timestamp,row.id),
+    ]);
+    await writeAudit(c.env.DB,{userId:row.user_id,action:'EMAIL_VERIFIED',entityType:'user',entityId:row.user_id});
+    return c.json({success:true,message:'Email verified. You can now sign in.'});
+  } catch {
+    return c.json({success:false,error:'Unable to verify email.'},500);
+  }
+});
+
+app.post('/api/auth/resend-verification', async (c) => {
+  try {
+    const body = await c.req.json<{email:string}>();
+    const email = String(body.email || '').trim().toLowerCase();
+    if (emailPattern.test(email)) {
+      const user = await c.env.DB.prepare('SELECT id,email,email_verified_at FROM users WHERE email=? COLLATE NOCASE LIMIT 1').bind(email).first<{id:string;email:string;email_verified_at:string|null}>();
+      if (user && !user.email_verified_at) {
+        const token = createOpaqueToken();
+        const timestamp = nowIso();
+        await c.env.DB.prepare("INSERT INTO auth_tokens (id,user_id,token_hash,purpose,expires_at,created_at) VALUES (?,?,?,?,?,?)")
+          .bind(newId('tok'),user.id,await sha256(token),'VERIFY_EMAIL',new Date(Date.now()+24*60*60*1000).toISOString(),timestamp).run();
+        await sendAuthLink(c,email,token,'VERIFY_EMAIL');
+      }
+    }
+    return c.json({success:true,message:'If the account needs verification, a new email will be sent.'});
+  } catch {
+    return c.json({success:true,message:'If the account needs verification, a new email will be sent.'});
+  }
+});
+
+app.post('/api/auth/forgot-password', async (c) => {
+  try {
+    const body = await c.req.json<{email:string}>();
+    const email = String(body.email || '').trim().toLowerCase();
+    if (emailPattern.test(email)) {
+      const user = await c.env.DB.prepare("SELECT id,email FROM users WHERE email=? COLLATE NOCASE AND status='ACTIVE' LIMIT 1").bind(email).first<{id:string;email:string}>();
+      if (user) {
+        const token = createOpaqueToken();
+        const timestamp = nowIso();
+        await c.env.DB.prepare("INSERT INTO auth_tokens (id,user_id,token_hash,purpose,expires_at,created_at) VALUES (?,?,?,?,?,?)")
+          .bind(newId('tok'),user.id,await sha256(token),'RESET_PASSWORD',new Date(Date.now()+60*60*1000).toISOString(),timestamp).run();
+        await sendAuthLink(c,email,token,'RESET_PASSWORD');
+      }
+    }
+    return c.json({success:true,message:'If an active account exists for this email, password reset instructions will be sent.'});
+  } catch {
+    return c.json({success:true,message:'If an active account exists for this email, password reset instructions will be sent.'});
+  }
+});
+
+app.post('/api/auth/reset-password', async (c) => {
+  try {
+    const body = await c.req.json<{token:string;password:string}>();
+    if (!body.token || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+      return c.json({success:false,error:'A valid token and a password of at least 12 characters are required.'},400);
+    }
+    const row = await c.env.DB.prepare("SELECT id,user_id FROM auth_tokens WHERE token_hash=? AND purpose='RESET_PASSWORD' AND used_at IS NULL AND expires_at>? LIMIT 1")
+      .bind(await sha256(body.token),nowIso()).first<{id:string;user_id:string}>();
+    if (!row) return c.json({success:false,error:'This reset link is invalid or expired.'},400);
+    const timestamp = nowIso();
+    const passwordHash = await hashPassword(body.password);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=?').bind(passwordHash,timestamp,row.user_id),
+      c.env.DB.prepare('UPDATE auth_tokens SET used_at=? WHERE user_id=? AND purpose=\'RESET_PASSWORD\' AND used_at IS NULL').bind(timestamp,row.user_id),
+      c.env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(row.user_id),
+    ]);
+    return c.json({success:true,message:'Password reset. Sign in using your new password.'});
+  } catch {
+    return c.json({success:false,error:'Unable to reset password.'},500);
+  }
+});
+
+app.use('/api/me', requireAuth);
+app.use('/api/organizations', requireAuth);
+app.use('/api/gstins', requireAuth);
+app.use('/api/gstins/*', requireAuth);
+app.use('/api/invoices', requireAuth);
+app.use('/api/invoices/*', requireAuth);
+
+app.get('/api/me', async (c) => {
+  const auth = c.get('auth');
+  const result = await c.env.DB.prepare(
+    "SELECT m.id AS membership_id,m.workspace_type,m.role,m.organization_id,o.name AS organization_name,o.legal_name,o.state_code,o.plan,o.status AS organization_status,m.created_at FROM memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.status='ACTIVE' AND o.status='ACTIVE' ORDER BY m.created_at"
+  ).bind(auth.userId).all<Record<string, unknown>>();
+  const user = await c.env.DB.prepare('SELECT id,email,full_name,mobile,email_verified_at,created_at FROM users WHERE id=?').bind(auth.userId).first<Record<string, unknown>>();
+  return c.json({success:true,user,memberships:result.results || []});
+});
+
+app.get('/api/organizations', async (c) => {
+  const auth = c.get('auth');
+  const result = await c.env.DB.prepare(
+    "SELECT o.id,o.name,o.legal_name,o.workspace_type,o.state_code,o.plan,o.status,m.role,m.id AS membership_id FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE m.user_id=? AND m.status='ACTIVE' AND o.status='ACTIVE' ORDER BY o.created_at"
+  ).bind(auth.userId).all();
+  return c.json({success:true,organizations:result.results || []});
+});
+
+app.get('/api/gstins', async (c) => {
+  const auth = c.get('auth');
+  const orgId = c.req.query('organizationId');
+  const result = await c.env.DB.prepare(
+    "SELECT g.* FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE m.user_id=? AND m.status='ACTIVE' AND (? IS NULL OR g.organization_id=?) ORDER BY g.created_at DESC"
+  ).bind(auth.userId,orgId || null,orgId || null).all();
+  return c.json({success:true,gstins:result.results || []});
+});
+
+app.post('/api/gstins', async (c) => {
+  try {
+    const auth = c.get('auth');
+    const body = await c.req.json<{organizationId:string;gstin:string;legalName:string;tradeName?:string;stateCode:string;registrationType?:string}>();
+    const gstin = String(body.gstin || '').trim().toUpperCase();
+    const legalName = String(body.legalName || '').trim();
+    const stateCode = String(body.stateCode || '');
+    if (!body.organizationId || !gstinPattern.test(gstin) || gstin.slice(0,2)!==stateCode || legalName.length<2 || !/^\d{2}$/.test(stateCode)) {
+      return c.json({success:false,error:'Provide a valid GSTIN, matching state code and legal name.'},400);
+    }
+    const membership = await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
+    if (!membership) return c.json({success:false,error:'You do not have access to this organization.'},403);
+    const id = newId('gst'), timestamp = nowIso();
+    await c.env.DB.prepare("INSERT INTO gst_registrations (id,organization_id,gstin,legal_name,trade_name,state_code,registration_type,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,body.organizationId,gstin,legalName,body.tradeName?.trim() || null,stateCode,body.registrationType || 'REGULAR','UNVERIFIED',timestamp,timestamp).run();
+    await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'GSTIN_ADDED',entityType:'gst_registration',entityId:id});
+    return c.json({success:true,gstin:{id,gstin,legalName,tradeName:body.tradeName || null,stateCode,status:'UNVERIFIED'},message:'GSTIN saved. Government verification is pending; no live GSTN lookup is configured.'},201);
+  } catch (err) {
+    const message = err instanceof Error && err.message.includes('UNIQUE') ? 'This GSTIN is already registered in this organization.' : 'Unable to save GSTIN.';
+    return c.json({success:false,error:message},409);
+  }
+});
+
+app.get('/api/invoices', async (c) => {
+  const auth = c.get('auth');
+  const organizationId = c.req.query('organizationId');
+  const status = c.req.query('status');
+  const query = c.req.query('q');
+  const conditions = ["m.user_id=?","m.status='ACTIVE'"];
+  const values: unknown[] = [auth.userId];
+  if (organizationId) { conditions.push('i.organization_id=?'); values.push(organizationId); }
+  if (status) { conditions.push('i.status=?'); values.push(status); }
+  if (query) { conditions.push('(i.invoice_number LIKE ? OR i.buyer_name LIKE ? OR i.buyer_gstin LIKE ?)'); const term = \`%\${query.slice(0,80)}%\`; values.push(term,term,term); }
+  const rows = await c.env.DB.prepare(
+    \`SELECT i.* FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE \${conditions.join(' AND ')} ORDER BY i.invoice_date DESC,i.created_at DESC LIMIT 500\`
+  ).bind(...values).all<Record<string, unknown>>();
+  const invoiceRows = rows.results || [];
+  if (!invoiceRows.length) return c.json({success:true,invoices:[]});
+  const ids = invoiceRows.map((row) => String(row.id));
+  const placeholders = ids.map(() => '?').join(',');
+  const itemRows = await c.env.DB.prepare(\`SELECT * FROM invoice_items WHERE invoice_id IN (\${placeholders}) ORDER BY line_number\`).bind(...ids).all<Record<string, unknown>>();
+  const byInvoice = new Map<string, Record<string, unknown>[]>();
+  for (const item of itemRows.results || []) {
+    const key = String(item.invoice_id);
+    byInvoice.set(key,[...(byInvoice.get(key) || []),item]);
+  }
+  return c.json({success:true,invoices:invoiceRows.map((row)=>({...row,items:byInvoice.get(String(row.id)) || []}))});
+});
+
+app.post('/api/invoices', async (c) => {
+  try {
+    const auth = c.get('auth');
+    const body = await c.req.json<{
+      organizationId:string;gstRegistrationId:string;invoiceNumber:string;documentType:'INV'|'CRN'|'DBN'|'BIL';
+      invoiceDate:string;placeOfSupply:string;buyerGstin?:string;buyerName:string;buyerAddress?:string;buyerStateCode?:string;
+      reverseCharge?:boolean;notes?:string;items:Array<{description:string;hsnSac:string;quantity:number;unit:string;unitPrice:number;discountPercent?:number;gstRate:number;cess?:number}>;
+    }>();
+    if (!body.organizationId || !body.gstRegistrationId || !/^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber || '') ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(body.invoiceDate || '') || !/^\d{2}$/.test(body.placeOfSupply || '') ||
+        !['INV','CRN','DBN','BIL'].includes(body.documentType) || !String(body.buyerName || '').trim() ||
+        !Array.isArray(body.items) || body.items.length<1 || body.items.length>500) {
+      return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
+    }
+    const access = await c.env.DB.prepare(
+      "SELECT g.id,g.gstin,g.state_code FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE g.id=? AND g.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1"
+    ).bind(body.gstRegistrationId,body.organizationId,auth.userId).first<{id:string;gstin:string;state_code:string}>();
+    if (!access) return c.json({success:false,error:'Supplier GSTIN does not belong to an organization you can access.'},403);
+    const buyerGstin = String(body.buyerGstin || '').trim().toUpperCase();
+    if (buyerGstin && !gstinPattern.test(buyerGstin)) return c.json({success:false,error:'Buyer GSTIN format is invalid.'},400);
+    const isIntra = access.state_code === body.placeOfSupply;
+    const round = (value:number) => Math.round((value + Number.EPSILON) * 100) / 100;
+    const computed = body.items.map((item,index) => {
+      const quantity = Number(item.quantity), unitPrice = Number(item.unitPrice), discount = Number(item.discountPercent || 0), rate = Number(item.gstRate), cess = Number(item.cess || 0);
+      if (!String(item.description || '').trim() || !String(item.hsnSac || '').trim() || !Number.isFinite(quantity) || quantity<=0 || !Number.isFinite(unitPrice) || unitPrice<0 || !Number.isFinite(discount) || discount<0 || discount>100 || !Number.isFinite(rate) || rate<0 || rate>100 || !Number.isFinite(cess) || cess<0) throw new Error(\`Invalid invoice item at line \${index+1}.\`);
+      const taxable = round(quantity*unitPrice*(1-discount/100));
+      const tax = round(taxable*rate/100);
+      const cgst = isIntra ? round(tax/2) : 0;
+      const sgst = isIntra ? round(tax-cgst) : 0;
+      const igst = isIntra ? 0 : tax;
+      const total = round(taxable+tax+cess);
+      return {id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit || 'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:taxable,gstRate:rate,cgst,sgst,igst,cess,lineTotal:total};
+    });
+    const totals = computed.reduce((acc,item)=>({taxable:acc.taxable+item.taxableValue,cgst:acc.cgst+item.cgst,sgst:acc.sgst+item.sgst,igst:acc.igst+item.igst,cess:acc.cess+item.cess,total:acc.total+item.lineTotal}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0});
+    const timestamp=nowIso(), invoiceId=newId('inv');
+    const statements = [
+      c.env.DB.prepare('INSERT INTO invoices (id,organization_id,gst_registration_id,invoice_number,document_type,invoice_date,place_of_supply,buyer_gstin,buyer_name,buyer_address,buyer_state_code,reverse_charge,notes,status,taxable_value,cgst,sgst,igst,cess,grand_total,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(invoiceId,body.organizationId,body.gstRegistrationId,body.invoiceNumber,body.documentType,body.invoiceDate,body.placeOfSupply,buyerGstin || null,String(body.buyerName).trim(),body.buyerAddress || null,body.buyerStateCode || body.placeOfSupply,body.reverseCharge ? 1 : 0,body.notes || null,'DRAFT',round(totals.taxable),round(totals.cgst),round(totals.sgst),round(totals.igst),round(totals.cess),round(totals.total),auth.userId,timestamp,timestamp),
+      ...computed.map((item)=>c.env.DB.prepare('INSERT INTO invoice_items (id,invoice_id,line_number,description,hsn_sac,quantity,unit,unit_price,discount_percent,taxable_value,gst_rate,cgst,sgst,igst,cess,line_total) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(item.id,invoiceId,item.lineNumber,item.description,item.hsnSac,item.quantity,item.unit,item.unitPrice,item.discountPercent,item.taxableValue,item.gstRate,item.cgst,item.sgst,item.igst,item.cess,item.lineTotal)),
+      c.env.DB.prepare('INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,metadata,created_at) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(newId('aud'),body.organizationId,auth.userId,'INVOICE_DRAFT_CREATED','invoice',invoiceId,JSON.stringify({invoiceNumber:body.invoiceNumber,grandTotal:round(totals.total)}),timestamp),
+    ];
+    await c.env.DB.batch(statements);
+    return c.json({success:true,invoice:{id:invoiceId,invoiceNumber:body.invoiceNumber,status:'DRAFT',...totals,items:computed},message:'Draft invoice saved. No IRN or government submission has been made.'},201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to create invoice.';
+    const status = message.includes('UNIQUE') ? 409 : 400;
+    return c.json({success:false,error:message.includes('UNIQUE') ? 'This invoice number already exists for the selected GSTIN.' : message},status);
+  }
+});
+
+app.get('/api/invoices/:id', async (c) => {
+  const auth=c.get('auth'), id=c.req.param('id');
+  const invoice=await c.env.DB.prepare("SELECT i.* FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<Record<string,unknown>>();
+  if(!invoice) return c.json({success:false,error:'Invoice not found.'},404);
+  const items=await c.env.DB.prepare('SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY line_number').bind(id).all();
+  return c.json({success:true,invoice:{...invoice,items:items.results || []}});
+});
+
+app.post('/api/invoices/:id/issue', async (c) => {
+  const auth=c.get('auth'), id=c.req.param('id'), timestamp=nowIso();
+  const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string}>();
+  if(!invoice) return c.json({success:false,error:'Invoice not found.'},404);
+  if(invoice.status!=='DRAFT') return c.json({success:false,error:'Only draft invoices can be issued.'},409);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE invoices SET status='ISSUED',updated_at=? WHERE id=? AND status='DRAFT'").bind(timestamp,id),
+    c.env.DB.prepare('INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('aud'),invoice.organization_id,auth.userId,'INVOICE_ISSUED','invoice',id,timestamp),
+  ]);
+  return c.json({success:true,message:'Invoice issued in the application. This does not generate an IRN or submit anything to GSTN.'});
+});
+
+app.delete('/api/invoices/:id', async (c) => {
+  const auth=c.get('auth'), id=c.req.param('id');
+  const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string}>();
+  if(!invoice) return c.json({success:false,error:'Invoice not found.'},404);
+  if(invoice.status!=='DRAFT') return c.json({success:false,error:'Only draft invoices can be deleted. Issued documents must be handled through a credit/debit note or lawful cancellation process.'},409);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM invoice_items WHERE invoice_id=?').bind(id),
+    c.env.DB.prepare('DELETE FROM invoices WHERE id=? AND status=\'DRAFT\'').bind(id),
+    c.env.DB.prepare('INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('aud'),invoice.organization_id,auth.userId,'INVOICE_DRAFT_DELETED','invoice',id,nowIso()),
+  ]);
+  return c.json({success:true,message:'Draft invoice deleted.'});
+});
+
+app.get('/api/integrations/status', (c) => c.json({
+  success:true,
+  integrations:{
+    transactionalEmail:{configured:Boolean(c.env.RESEND_API_KEY && c.env.EMAIL_FROM),provider:'Resend'},
+    gstGateway:{configured:Boolean(c.env.GST_GSP_BASE_URL && c.env.GST_GSP_CLIENT_ID && c.env.GST_GSP_CLIENT_SECRET),provider:'GSP credentials required'},
+    irp:{configured:false,status:'NOT_CONNECTED',message:'No live IRP adapter is installed in this repository.'},
+    ewayBill:{configured:false,status:'NOT_CONNECTED',message:'No live NIC E-Way Bill adapter is installed in this repository.'},
+    gstinVerification:{configured:false,status:'NOT_CONNECTED',message:'GSTIN records remain unverified until an approved GSTN/GSP lookup adapter is configured.'},
+  }
+}));
 
 export default app;
