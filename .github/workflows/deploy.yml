@@ -7,16 +7,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
-jobs:
-  build-and-deploy:
-    name: Build & Deploy to Cloudflare
-    runs-on: ubuntu-latest
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+permissions:
+  contents: read
 
+jobs:
+  frontend-check:
+    name: Frontend validation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js 22
@@ -26,28 +28,77 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Frontend Dependencies
-        working-directory: frontend
-        run: npm ci || npm install
+      - name: Install frontend dependencies
+        run: npm ci
 
-      - name: Build Next.js Application
-        working-directory: frontend
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Type-check frontend
+        run: npm run typecheck
+
+      - name: Build Next.js application
         run: npm run build
 
       - name: Build OpenNext Cloudflare Worker
-        working-directory: frontend
-        run: npx opennextjs-cloudflare build -s
+        run: npm run build:worker
 
-      - name: Deploy to Cloudflare Worker
-        if: github.ref == 'refs/heads/main'
-        working-directory: frontend
-        run: npx wrangler deploy
-
-      - name: Install Backend Dependencies
+  backend-check:
+    name: Backend validation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
         working-directory: backend
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Deploy Backend to Cloudflare Workers
-        if: github.ref == 'refs/heads/main'
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Type-check backend
+        run: npm run typecheck
+
+      - name: Validate Worker bundle
+        run: npx wrangler deploy --dry-run --outdir .wrangler-dry-run
+
+  deploy:
+    name: Deploy to Cloudflare
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [frontend-check, backend-check]
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+
+      - name: Install and deploy frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build:worker
+          npx wrangler deploy
+
+      - name: Install and deploy backend
         working-directory: backend
-        run: npx wrangler deploy
+        run: |
+          npm ci
+          npx wrangler deploy
