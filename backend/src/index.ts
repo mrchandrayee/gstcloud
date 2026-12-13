@@ -985,6 +985,36 @@ app.get('/api/admin/audit-logs', async (c) => {
   return c.json({success:true,logs:rows.results || []});
 });
 
+
+app.use('/api/business/*', requireAuth);
+
+app.get('/api/business/overview', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId');
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE'").bind(auth.userId,organizationId || '').first();
+  if(!access)return c.json({success:false,error:'Business workspace access required.'},403);
+  const [invoiceCount,draftCount,issuedCount,gstinCount,ewayCount,totalValue,recent]=await Promise.all([
+    c.env.DB.prepare('SELECT COUNT(*) AS total FROM invoices WHERE organization_id=?').bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM invoices WHERE organization_id=? AND status='DRAFT'").bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM invoices WHERE organization_id=? AND status='ISSUED'").bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare('SELECT COUNT(*) AS total FROM gst_registrations WHERE organization_id=?').bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare('SELECT COUNT(*) AS total FROM eway_bills WHERE organization_id=?').bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare('SELECT COALESCE(SUM(grand_total),0) AS total FROM invoices WHERE organization_id=?').bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare('SELECT id,invoice_number,invoice_date,buyer_name,status,grand_total FROM invoices WHERE organization_id=? ORDER BY created_at DESC LIMIT 8').bind(organizationId).all(),
+  ]);
+  return c.json({success:true,metrics:{invoiceCount:invoiceCount?.total || 0,draftCount:draftCount?.total || 0,issuedCount:issuedCount?.total || 0,gstinCount:gstinCount?.total || 0,ewayBillCount:ewayCount?.total || 0,totalInvoiceValue:totalValue?.total || 0},recentInvoices:recent.results || []});
+});
+
+app.get('/api/business/reports/summary', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId');
+  const from=c.req.query('from') || '2000-01-01',to=c.req.query('to') || '2999-12-31';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to))return c.json({success:false,error:'Use ISO dates for the report range.'},400);
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE'").bind(auth.userId,organizationId || '').first();
+  if(!access)return c.json({success:false,error:'Business workspace access required.'},403);
+  const summary=await c.env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(cgst),0) AS cgst,COALESCE(SUM(sgst),0) AS sgst,COALESCE(SUM(igst),0) AS igst,COALESCE(SUM(cess),0) AS cess,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status IN ('ISSUED','IRN_PENDING','IRN_GENERATED')").bind(organizationId,from,to).first();
+  const monthly=await c.env.DB.prepare("SELECT substr(invoice_date,1,7) AS month,COUNT(*) AS invoice_count,COALESCE(SUM(taxable_value),0) AS taxable_value,COALESCE(SUM(grand_total),0) AS grand_total FROM invoices WHERE organization_id=? AND invoice_date BETWEEN ? AND ? AND status IN ('ISSUED','IRN_PENDING','IRN_GENERATED') GROUP BY substr(invoice_date,1,7) ORDER BY month").bind(organizationId,from,to).all();
+  return c.json({success:true,period:{from,to},summary:summary || {},monthly:monthly.results || []});
+});
+
 app.get('/api/integrations/status', (c) => c.json({
   success:true,
   integrations:{
