@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS return_drafts (
   id TEXT PRIMARY KEY NOT NULL,
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   gst_registration_id TEXT NOT NULL REFERENCES gst_registrations(id),
+  accountant_client_id TEXT REFERENCES accountant_clients(id),
   return_type TEXT NOT NULL CHECK (return_type IN ('GSTR1','GSTR3B')),
   return_period TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','READY','FILED','REJECTED')),
