@@ -1015,6 +1015,96 @@ app.get('/api/business/reports/summary', async (c) => {
   return c.json({success:true,period:{from,to},summary:summary || {},monthly:monthly.results || []});
 });
 
+
+app.use('/api/returns/drafts*', requireAuth);
+
+app.post('/api/returns/drafts', async (c) => {
+  try {
+    const auth=c.get('auth');
+    const body=await c.req.json<{organizationId:string;gstRegistrationId:string;returnType:'GSTR1'|'GSTR3B';returnPeriod:string;accountantClientId?:string}>();
+    if(!body.organizationId || !body.gstRegistrationId || !['GSTR1','GSTR3B'].includes(body.returnType) || !/^\d{6}$/.test(body.returnPeriod || '') || Number(body.returnPeriod.slice(4,6))<1 || Number(body.returnPeriod.slice(4,6))>12) {
+      return c.json({success:false,error:'Select a GSTIN, return type and valid YYYYMM return period.'},400);
+    }
+    const ownAccess=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type IN ('business','accountant')").bind(auth.userId,body.organizationId).first();
+    let delegatedAccess=false;
+    if(!ownAccess && body.accountantClientId) {
+      const delegation=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(body.accountantClientId,body.organizationId,auth.userId).first();
+      delegatedAccess=Boolean(delegation);
+    }
+    if(!ownAccess && !delegatedAccess)return c.json({success:false,error:'You do not have an active business membership or accepted accountant delegation for this organization.'},403);
+    const gstin=await c.env.DB.prepare('SELECT id,gstin,state_code FROM gst_registrations WHERE id=? AND organization_id=?').bind(body.gstRegistrationId,body.organizationId).first<{id:string;gstin:string;state_code:string}>();
+    if(!gstin)return c.json({success:false,error:'GSTIN registration not found in the selected organization.'},404);
+    const year=Number(body.returnPeriod.slice(0,4)),month=Number(body.returnPeriod.slice(4,6));
+    const from=`${year}-${String(month).padStart(2,'0')}-01`;
+    const to=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+    const rows=await c.env.DB.prepare(
+      "SELECT i.id,i.invoice_number,i.invoice_date,i.document_type,i.place_of_supply,i.buyer_gstin,i.buyer_name,i.reverse_charge,i.taxable_value,i.cgst,i.sgst,i.igst,i.cess,i.grand_total,ii.line_number,ii.description,ii.hsn_sac,ii.quantity,ii.unit,ii.taxable_value AS item_taxable,ii.gst_rate,ii.cgst AS item_cgst,ii.sgst AS item_sgst,ii.igst AS item_igst,ii.cess AS item_cess,ii.line_total FROM invoices i LEFT JOIN invoice_items ii ON ii.invoice_id=i.id WHERE i.organization_id=? AND i.gst_registration_id=? AND i.invoice_date BETWEEN ? AND ? AND i.status IN ('ISSUED','IRN_PENDING','IRN_GENERATED') ORDER BY i.invoice_date,i.invoice_number,ii.line_number"
+    ).bind(body.organizationId,body.gstRegistrationId,from,to).all<Record<string,unknown>>();
+    const invoiceMap=new Map<string,{header:Record<string,unknown>;items:Record<string,unknown>[] }>();
+    for(const row of rows.results || []) {
+      const id=String(row.id);
+      if(!invoiceMap.has(id))invoiceMap.set(id,{header:row,items:[]});
+      if(row.line_number!==null && row.line_number!==undefined)invoiceMap.get(id)!.items.push(row);
+    }
+    const invoices=[...invoiceMap.values()];
+    const totals=invoices.reduce((acc,item)=>({taxable:acc.taxable+Number(item.header.taxable_value||0),cgst:acc.cgst+Number(item.header.cgst||0),sgst:acc.sgst+Number(item.header.sgst||0),igst:acc.igst+Number(item.header.igst||0),cess:acc.cess+Number(item.header.cess||0),grand:acc.grand+Number(item.header.grand_total||0)}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,grand:0});
+    const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
+    const b2b:Record<string,unknown>[]=[];
+    const b2csMap=new Map<string,{pos:string;rate:number;taxable:number;cgst:number;sgst:number;igst:number;cess:number}>();
+    const hsnMap=new Map<string,{hsn:string;description:string;uqc:string;quantity:number;taxable:number;cgst:number;sgst:number;igst:number;cess:number}>();
+    for(const entry of invoices) {
+      const h=entry.header;
+      const items=entry.items.map((item)=>({
+        num:Number(item.line_number),
+        itm_det:{txval:round(Number(item.item_taxable||0)),rt:Number(item.gst_rate||0),iamt:round(Number(item.item_igst||0)),camt:round(Number(item.item_cgst||0)),samt:round(Number(item.item_sgst||0)),csamt:round(Number(item.item_cess||0))}
+      }));
+      const invoice={inum:String(h.invoice_number),idt:String(h.invoice_date),val:round(Number(h.grand_total||0)),pos:String(h.place_of_supply),rchrg:Number(h.reverse_charge||0)?'Y':'N',inv_typ:'R',itms:items};
+      if(h.buyer_gstin) {
+        const recipient=String(h.buyer_gstin);
+        const existing=b2b.find((item)=>item.ctin===recipient) as {ctin:string;inv:unknown[]} | undefined;
+        if(existing)existing.inv.push(invoice);else b2b.push({ctin:recipient,inv:[invoice]});
+      } else {
+        for(const item of entry.items) {
+          const key=`${String(h.place_of_supply)}|${Number(item.gst_rate||0)}`;
+          const current=b2csMap.get(key)||{pos:String(h.place_of_supply),rate:Number(item.gst_rate||0),taxable:0,cgst:0,sgst:0,igst:0,cess:0};
+          current.taxable+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);b2csMap.set(key,current);
+        }
+      }
+      for(const item of entry.items) {
+        const hsn=String(item.hsn_sac),current=hsnMap.get(hsn)||{hsn,description:String(item.description),uqc:String(item.unit),quantity:0,taxable:0,cgst:0,sgst:0,igst:0,cess:0};
+        current.quantity+=Number(item.quantity||0);current.taxable+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);hsnMap.set(hsn,current);
+      }
+    }
+    const payload=body.returnType==='GSTR1'
+      ? {gstin:gstin.gstin,fp:body.returnPeriod,b2b,b2cs:[...b2csMap.values()].map(x=>({pos:x.pos,sply_ty:'INTRA',typ:'OE',txval:round(x.taxable),rt:x.rate,iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)})),hsn:{data:[...hsnMap.values()].map(x=>({num:0,hsn_sc:x.hsn,desc:x.description,uqc:x.uqc,qty:round(x.quantity),txval:round(x.taxable),iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)}))},summary:{...totals,invoiceCount:invoices.length},draftOnly:true}
+      : {gstin:gstin.gstin,ret_period:body.returnPeriod,sup_details:{osup_det:{txval:round(totals.taxable),iamt:round(totals.igst),camt:round(totals.cgst),samt:round(totals.sgst),csamt:round(totals.cess)}},itc_elg:{},invoices:invoices.length,summary:{...totals},draftOnly:true};
+    const id=newId('ret'),timestamp=nowIso(),payloadJson=JSON.stringify(payload);
+    await c.env.DB.prepare("INSERT INTO return_drafts (id,organization_id,gst_registration_id,return_type,return_period,status,source_invoice_count,taxable_value,cgst,sgst,igst,cess,payload_json,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(organization_id,gst_registration_id,return_type,return_period) DO UPDATE SET source_invoice_count=excluded.source_invoice_count,taxable_value=excluded.taxable_value,cgst=excluded.cgst,sgst=excluded.sgst,igst=excluded.igst,cess=excluded.cess,payload_json=excluded.payload_json,created_by=excluded.created_by,updated_at=excluded.updated_at WHERE return_drafts.status='DRAFT'")
+      .bind(id,body.organizationId,body.gstRegistrationId,body.returnType,body.returnPeriod,'DRAFT',invoices.length,round(totals.taxable),round(totals.cgst),round(totals.sgst),round(totals.igst),round(totals.cess),payloadJson,auth.userId,timestamp,timestamp).run();
+    const saved=await c.env.DB.prepare("SELECT id,status,source_invoice_count,taxable_value,cgst,sgst,igst,cess,payload_json,created_at,updated_at FROM return_drafts WHERE organization_id=? AND gst_registration_id=? AND return_type=? AND return_period=?").bind(body.organizationId,body.gstRegistrationId,body.returnType,body.returnPeriod).first();
+    await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'GST_RETURN_DRAFT_GENERATED',entityType:'return_draft',entityId:String(saved?.id),metadata:{returnType:body.returnType,returnPeriod:body.returnPeriod,sourceInvoices:invoices.length}});
+    return c.json({success:true,draft:saved,message:'Draft prepared from issued invoice records. It is not a GSTN filing payload and must be reconciled and reviewed before use.'},201);
+  } catch(err) {
+    return c.json({success:false,error:err instanceof Error?err.message:'Unable to prepare GST return draft.'},400);
+  }
+});
+
+app.get('/api/returns/drafts', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId'),period=c.req.query('returnPeriod');
+  if(!organizationId)return c.json({success:false,error:'organizationId is required.'},400);
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type IN ('business','accountant')").bind(auth.userId,organizationId).first();
+  if(!access)return c.json({success:false,error:'Organization access required.'},403);
+  const rows=await c.env.DB.prepare("SELECT rd.*,g.gstin FROM return_drafts rd JOIN gst_registrations g ON g.id=rd.gst_registration_id WHERE rd.organization_id=? AND (? IS NULL OR rd.return_period=?) ORDER BY rd.return_period DESC,rd.created_at DESC").bind(organizationId,period||null,period||null).all();
+  return c.json({success:true,drafts:rows.results||[]});
+});
+
+app.post('/api/returns/drafts/:id/submit', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT rd.id FROM return_drafts rd JOIN memberships m ON m.organization_id=rd.organization_id WHERE rd.id=? AND m.user_id=? AND m.status='ACTIVE'").bind(id,auth.userId).first();
+  if(!row)return c.json({success:false,error:'Return draft not found.'},404);
+  return c.json({success:false,code:'GSTN_FILING_NOT_CONFIGURED',error:'GSTN/GSP filing integration is not implemented. This draft has not been submitted and remains unchanged.'},503);
+});
+
 app.get('/api/integrations/status', (c) => c.json({
   success:true,
   integrations:{
