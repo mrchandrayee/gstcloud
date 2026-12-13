@@ -938,6 +938,9 @@ app.patch('/api/admin/tenants/:id/status', async (c) => {
   if(!adminRole || !['super_admin','operations'].includes(adminRole.role))return c.json({success:false,error:'Only super administrators and operations administrators can change tenant status.'},403);
   const body=await c.req.json<{status:'ACTIVE'|'SUSPENDED'|'CLOSED'}>();
   if(!['ACTIVE','SUSPENDED','CLOSED'].includes(body.status))return c.json({success:false,error:'Invalid tenant status.'},400);
+  const target=await c.env.DB.prepare('SELECT workspace_type FROM organizations WHERE id=?').bind(id).first<{workspace_type:string}>();
+  if(!target)return c.json({success:false,error:'Tenant not found.'},404);
+  if(target.workspace_type==='admin')return c.json({success:false,error:'The platform administrator workspace cannot be suspended from tenant management.'},403);
   const result=await c.env.DB.prepare("UPDATE organizations SET status=?,updated_at=? WHERE id=?").bind(body.status,nowIso(),id).run();
   if(!result.meta.changes)return c.json({success:false,error:'Tenant not found.'},404);
   await writeAudit(c.env.DB,{userId:auth.userId,action:'TENANT_STATUS_CHANGED',entityType:'organization',entityId:id,metadata:{status:body.status}});
