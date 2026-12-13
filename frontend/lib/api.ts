@@ -39,7 +39,7 @@ export async function apiRequest<T>(
 
 export type ApiMembership = {
   membership_id: string
-  workspace_type: "business" | "accountant" | "developer" | "admin" | "partner"
+  workspace_type: "business" | "accountant" | "developer" | "admin"
   role: string
   organization_id: string
   organization_name: string
