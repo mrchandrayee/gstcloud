@@ -805,6 +805,83 @@ app.delete('/api/accountant/clients/:id', async (c) => {
   return c.json({success:true,message:'Accountant access revoked.'});
 });
 
+
+app.use('/api/developer/*', requireAuth);
+
+app.get('/api/developer/credentials', async (c) => {
+  const auth=c.get('auth'), organizationId=c.req.query('organizationId');
+  const rows=await c.env.DB.prepare(
+    "SELECT ac.id,ac.organization_id,ac.name,ac.key_prefix,ac.environment,ac.scopes_json,ac.status,ac.created_at,ac.last_used_at,ac.revoked_at FROM api_credentials ac JOIN memberships m ON m.organization_id=ac.organization_id WHERE m.user_id=? AND m.workspace_type='developer' AND m.status='ACTIVE' AND (? IS NULL OR ac.organization_id=?) ORDER BY ac.created_at DESC"
+  ).bind(auth.userId,organizationId || null,organizationId || null).all();
+  return c.json({success:true,credentials:rows.results || []});
+});
+
+app.post('/api/developer/credentials', async (c) => {
+  try {
+    const auth=c.get('auth');
+    const body=await c.req.json<{organizationId:string;name:string;environment:'sandbox'|'production';scopes?:string[]}>();
+    const name=String(body.name || '').trim();
+    if(!body.organizationId || name.length<2 || name.length>80 || !['sandbox','production'].includes(body.environment)) return c.json({success:false,error:'Provide a valid key name, organization and environment.'},400);
+    const membership=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
+    if(!membership)return c.json({success:false,error:'An active developer workspace membership is required.'},403);
+    const allowed=new Set(['gstins:read','invoices:read']);
+    const scopes=[...new Set((body.scopes || ['gstins:read']).filter((scope)=>allowed.has(scope)))];
+    if(scopes.length===0)return c.json({success:false,error:'Select at least one supported API scope.'},400);
+    const rawKey=`iapfsai_${body.environment}_${createOpaqueToken(32)}`;
+    const keyPrefix=rawKey.slice(0,22);
+    const id=newId('key'),timestamp=nowIso();
+    await c.env.DB.prepare("INSERT INTO api_credentials (id,organization_id,name,key_prefix,key_hash,environment,scopes_json,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,body.organizationId,name,keyPrefix,await sha256(rawKey),body.environment,JSON.stringify(scopes),'ACTIVE',auth.userId,timestamp).run();
+    await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'API_CREDENTIAL_CREATED',entityType:'api_credential',entityId:id,metadata:{environment:body.environment,scopes}});
+    return c.json({success:true,credential:{id,name,keyPrefix,environment:body.environment,scopes,status:'ACTIVE',createdAt:timestamp},secret:rawKey,message:'Copy this secret now. It is stored as a one-way hash and cannot be retrieved again.'},201);
+  } catch(err) {
+    return c.json({success:false,error:err instanceof Error?err.message:'Unable to create API credential.'},400);
+  }
+});
+
+app.delete('/api/developer/credentials/:id', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT ac.id,ac.organization_id FROM api_credentials ac JOIN memberships m ON m.organization_id=ac.organization_id WHERE ac.id=? AND m.user_id=? AND m.workspace_type='developer' AND m.status='ACTIVE'").bind(id,auth.userId).first<{id:string;organization_id:string}>();
+  if(!row)return c.json({success:false,error:'API credential not found.'},404);
+  await c.env.DB.prepare("UPDATE api_credentials SET status='REVOKED',revoked_at=? WHERE id=?").bind(nowIso(),id).run();
+  await writeAudit(c.env.DB,{organizationId:row.organization_id,userId:auth.userId,action:'API_CREDENTIAL_REVOKED',entityType:'api_credential',entityId:id});
+  return c.json({success:true,message:'API credential revoked.'});
+});
+
+app.get('/v1/health', (c) => c.json({success:true,status:'available',version:'v1'}));
+
+app.get('/v1/gstins', async (c) => {
+  const rawKey=c.req.header('X-API-Key') || '';
+  if(!rawKey)return c.json({success:false,error:'X-API-Key header is required.'},401);
+  const key=await c.env.DB.prepare("SELECT id,organization_id,scopes_json FROM api_credentials WHERE key_hash=? AND status='ACTIVE' AND environment='production' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string;scopes_json:string}>();
+  if(!key)return c.json({success:false,error:'API key is invalid or revoked.'},401);
+  const scopes=JSON.parse(key.scopes_json) as string[];
+  if(!scopes.includes('gstins:read'))return c.json({success:false,error:'The API key does not have gstins:read scope.'},403);
+  const rows=await c.env.DB.prepare("SELECT id,gstin,legal_name,trade_name,state_code,status FROM gst_registrations WHERE organization_id=? ORDER BY created_at DESC").bind(key.organization_id).all();
+  const timestamp=nowIso();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,key.id),
+    c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('req'),key.id,key.organization_id,'GET','/v1/gstins',200,timestamp),
+  ]);
+  return c.json({success:true,data:rows.results || []});
+});
+
+app.get('/v1/invoices', async (c) => {
+  const rawKey=c.req.header('X-API-Key') || '';
+  if(!rawKey)return c.json({success:false,error:'X-API-Key header is required.'},401);
+  const key=await c.env.DB.prepare("SELECT id,organization_id,scopes_json FROM api_credentials WHERE key_hash=? AND status='ACTIVE' AND environment='production' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string;scopes_json:string}>();
+  if(!key)return c.json({success:false,error:'API key is invalid or revoked.'},401);
+  const scopes=JSON.parse(key.scopes_json) as string[];
+  if(!scopes.includes('invoices:read'))return c.json({success:false,error:'The API key does not have invoices:read scope.'},403);
+  const rows=await c.env.DB.prepare("SELECT id,invoice_number,document_type,invoice_date,buyer_name,status,taxable_value,grand_total FROM invoices WHERE organization_id=? ORDER BY invoice_date DESC LIMIT 500").bind(key.organization_id).all();
+  const timestamp=nowIso();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,key.id),
+    c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('req'),key.id,key.organization_id,'GET','/v1/invoices',200,timestamp),
+  ]);
+  return c.json({success:true,data:rows.results || []});
+});
+
 app.get('/api/integrations/status', (c) => c.json({
   success:true,
   integrations:{
