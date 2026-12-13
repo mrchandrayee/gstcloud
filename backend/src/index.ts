@@ -584,7 +584,7 @@ app.get('/api/invoices', async (c) => {
   const status = c.req.query('status');
   const query = c.req.query('q');
   const conditions = ["m.user_id=?","m.status='ACTIVE'"];
-  const values: unknown[] = [auth.userId];
+  const values: Array<string | number | null> = [auth.userId];
   if (organizationId) { conditions.push('i.organization_id=?'); values.push(organizationId); }
   if (status) { conditions.push('i.status=?'); values.push(status); }
   if (query) { conditions.push('(i.invoice_number LIKE ? OR i.buyer_name LIKE ? OR i.buyer_gstin LIKE ?)'); const term = \`%\${query.slice(0,80)}%\`; values.push(term,term,term); }
@@ -822,7 +822,7 @@ app.post('/api/developer/credentials', async (c) => {
     const auth=c.get('auth');
     const body=await c.req.json<{organizationId:string;name:string;environment:'sandbox'|'production';scopes?:string[]}>();
     const name=String(body.name || '').trim();
-    if(!body.organizationId || name.length<2 || name.length>80 || !['sandbox','production'].includes(body.environment)) return c.json({success:false,error:'Provide a valid key name, organization and environment.'},400);
+    if(!body.organizationId || name.length<2 || name.length>80 || body.environment !== 'production') return c.json({success:false,error:'Provide a valid key name, organization and environment.'},400);
     const membership=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
     if(!membership)return c.json({success:false,error:'An active developer workspace membership is required.'},403);
     const allowed=new Set(['gstins:read','invoices:read']);
@@ -871,7 +871,7 @@ app.get('/v1/health', (c) => c.json({success:true,status:'available',version:'v1
 app.get('/v1/gstins', async (c) => {
   const rawKey=c.req.header('X-API-Key') || '';
   if(!rawKey)return c.json({success:false,error:'X-API-Key header is required.'},401);
-  const key=await c.env.DB.prepare("SELECT id,organization_id,scopes_json FROM api_credentials WHERE key_hash=? AND status='ACTIVE' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string;scopes_json:string}>();
+  const key=await c.env.DB.prepare("SELECT id,organization_id,scopes_json FROM api_credentials WHERE key_hash=? AND status='ACTIVE' AND environment='production' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string;scopes_json:string}>();
   if(!key)return c.json({success:false,error:'API key is invalid or revoked.'},401);
   const scopes=JSON.parse(key.scopes_json) as string[];
   if(!scopes.includes('gstins:read'))return c.json({success:false,error:'The API key does not have gstins:read scope.'},403);
@@ -928,6 +928,7 @@ app.post('/api/admin/bootstrap', async (c) => {
   return c.json({success:true,message:'Platform administrator workspace created. Sign in again or refresh your session to load the admin workspace.'},201);
 });
 
+app.use('/api/admin/overview', requireAdmin);
 app.use('/api/admin/tenants*', requireAdmin);
 app.use('/api/admin/users*', requireAdmin);
 app.use('/api/admin/audit-logs', requireAdmin);
@@ -950,6 +951,8 @@ app.get('/api/admin/tenants', async (c) => {
 
 app.patch('/api/admin/tenants/:id/status', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
+  const adminRole=await c.env.DB.prepare("SELECT role FROM memberships WHERE user_id=? AND workspace_type='admin' AND status='ACTIVE' LIMIT 1").bind(auth.userId).first<{role:string}>();
+  if(!adminRole || !['super_admin','operations'].includes(adminRole.role))return c.json({success:false,error:'Only super administrators and operations administrators can change tenant status.'},403);
   const body=await c.req.json<{status:'ACTIVE'|'SUSPENDED'|'CLOSED'}>();
   if(!['ACTIVE','SUSPENDED','CLOSED'].includes(body.status))return c.json({success:false,error:'Invalid tenant status.'},400);
   const result=await c.env.DB.prepare("UPDATE organizations SET status=?,updated_at=? WHERE id=?").bind(body.status,nowIso(),id).run();
@@ -986,7 +989,7 @@ app.get('/api/integrations/status', (c) => c.json({
   success:true,
   integrations:{
     transactionalEmail:{configured:Boolean(c.env.RESEND_API_KEY && c.env.EMAIL_FROM),provider:'Resend'},
-    gstGateway:{configured:Boolean(c.env.GST_GSP_BASE_URL && c.env.GST_GSP_CLIENT_ID && c.env.GST_GSP_CLIENT_SECRET),provider:'GSP credentials required'},
+    gstGateway:{configured:false,status:'NOT_IMPLEMENTED',message:'A provider adapter has not been implemented. Credentials alone do not enable GST gateway operations.'},
     irp:{configured:false,status:'NOT_CONNECTED',message:'No live IRP adapter is installed in this repository.'},
     ewayBill:{configured:false,status:'NOT_CONNECTED',message:'No live NIC E-Way Bill adapter is installed in this repository.'},
     gstinVerification:{configured:false,status:'NOT_CONNECTED',message:'GSTIN records remain unverified until an approved GSTN/GSP lookup adapter is configured.'},
