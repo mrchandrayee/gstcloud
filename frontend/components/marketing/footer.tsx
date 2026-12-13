@@ -4,28 +4,17 @@ import Link from "next/link"
 
 const footerLinks = {
   Product: [
-    { label: "Features", href: "#features" },
-    { label: "Pricing", href: "/pricing" },
-    { label: "API Documentation", href: "/developer/docs" },
-    { label: "Changelog", href: "#" },
+    { label: "Current capabilities", href: "/pricing" },
+    { label: "Integration status", href: "/api-health" },
   ],
-  Solutions: [
-    { label: "For Businesses", href: "/auth/register?type=business" },
-    { label: "For Accountants", href: "/auth/register?type=accountant" },
-    { label: "For Developers", href: "/auth/register?type=developer" },
-    { label: "Enterprise", href: "#contact" },
-  ],
-  Company: [
-    { label: "About IAPFSAI", href: "#" },
-    { label: "Contact", href: "#contact" },
-    { label: "Blog", href: "#" },
-    { label: "Careers", href: "#" },
+  Workspaces: [
+    { label: "Business", href: "/auth/register?type=business" },
+    { label: "Accountant", href: "/auth/register?type=accountant" },
+    { label: "Developer", href: "/auth/register?type=developer" },
   ],
   Legal: [
     { label: "Privacy Policy", href: "/privacy" },
     { label: "Terms of Service", href: "/terms" },
-    { label: "Cookie Policy", href: "/cookies" },
-    { label: "Security", href: "#" },
   ],
 }
 
@@ -44,7 +33,7 @@ export function MarketingFooter() {
           </div>
           {/* SKILL.md B1: Body 6 — 14px regular */}
           <p className="text-sm font-normal leading-5 text-white/50 max-w-xs">
-            GST infrastructure for modern Indian businesses. Generate IRNs, manage compliance, integrate APIs.
+            GST operations, invoice-backed return preparation and scoped read-only APIs. Government filing integrations are not yet connected.
           </p>
         </div>
 
