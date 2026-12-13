@@ -133,7 +133,7 @@ export function MarketingNav() {
             </Link>
             <Link href="/auth/register" onClick={() => setOpen(false)}
               className="px-4 py-3 bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold rounded-xl text-center transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
-              Start free trial
+              Create account
             </Link>
           </div>
         </div>
