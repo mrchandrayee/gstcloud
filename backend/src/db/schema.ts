@@ -266,3 +266,23 @@ export const apiRequestLogs = sqliteTable('api_request_logs', {
   durationMs: integer('duration_ms'),
   createdAt: text('created_at').notNull(),
 }, (table) => [index('api_request_logs_org_date_idx').on(table.organizationId, table.createdAt)]);
+
+export const returnDrafts = sqliteTable('return_drafts', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id').notNull().references(() => organizations.id),
+  gstRegistrationId: text('gst_registration_id').notNull().references(() => gstRegistrations.id),
+  accountantClientId: text('accountant_client_id').references(() => accountantClients.id),
+  returnType: text('return_type').notNull(),
+  returnPeriod: text('return_period').notNull(),
+  status: text('status').notNull().default('DRAFT'),
+  sourceInvoiceCount: integer('source_invoice_count').notNull().default(0),
+  taxableValue: real('taxable_value').notNull().default(0),
+  cgst: real('cgst').notNull().default(0),
+  sgst: real('sgst').notNull().default(0),
+  igst: real('igst').notNull().default(0),
+  cess: real('cess').notNull().default(0),
+  payloadJson: text('payload_json').notNull(),
+  createdBy: text('created_by').notNull().references(() => users.id),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [uniqueIndex('return_drafts_org_gstin_type_period_unique').on(table.organizationId, table.gstRegistrationId, table.returnType, table.returnPeriod), index('return_drafts_org_period_idx').on(table.organizationId, table.returnPeriod)]);
