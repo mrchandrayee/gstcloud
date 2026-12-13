@@ -338,7 +338,11 @@ app.post('/api/organizations/:id/invitations', async (c) => {
     if(!(roles[org.workspace_type]||[]).includes(role))return c.json({success:false,error:'The selected role is not available in this workspace.'},400);
     const existing=await c.env.DB.prepare("SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? AND u.email=? COLLATE NOCASE AND m.status='ACTIVE'").bind(organizationId,email).first();
     if(existing)return c.json({success:false,error:'This email already has active membership in the organization.'},409);
-    const token=createOpaqueToken(),id=newId('oinv'),timestamp=nowIso(),expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
+    const timestamp=nowIso();
+    await c.env.DB.prepare("UPDATE organization_invitations SET status='EXPIRED' WHERE organization_id=? AND email=? COLLATE NOCASE AND status='INVITED' AND expires_at<=?").bind(organizationId,email,timestamp).run();
+    const pending=await c.env.DB.prepare("SELECT id FROM organization_invitations WHERE organization_id=? AND email=? COLLATE NOCASE AND status='INVITED' AND expires_at>? LIMIT 1").bind(organizationId,email,timestamp).first();
+    if(pending)return c.json({success:false,error:'A pending invitation already exists for this email. Resend it from the team list.'},409);
+    const token=createOpaqueToken(),id=newId('oinv'),expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
     await c.env.DB.prepare("INSERT INTO organization_invitations (id,organization_id,email,role,token_hash,status,expires_at,created_by,created_at) VALUES (?,?,?,?,?,'INVITED',?,?,?)").bind(id,organizationId,email,role,await sha256(token),expiresAt,auth.userId,timestamp).run();
     const base=(c.env.APP_BASE_URL||'https://gst.iapfsai.com').replace(/\/$/,'');
     const url=`${base}/invitations/team?token=${encodeURIComponent(token)}`;
@@ -350,6 +354,20 @@ app.post('/api/organizations/:id/invitations', async (c) => {
   }
 });
 
+app.post('/api/organizations/:id/invitations/:invitationId/resend', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.param('id'),invitationId=c.req.param('invitationId');
+  const invite=await c.env.DB.prepare("SELECT oi.id,oi.email,oi.role,m.role AS inviter_role FROM organization_invitations oi JOIN memberships m ON m.organization_id=oi.organization_id WHERE oi.id=? AND oi.organization_id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(invitationId,organizationId,auth.userId).first<{id:string;email:string;role:string;inviter_role:string}>();
+  if(!invite||!['owner','admin','principal','super_admin'].includes(invite.inviter_role))return c.json({success:false,error:'Organization administrator access required.'},403);
+  const state=await c.env.DB.prepare("SELECT status FROM organization_invitations WHERE id=?").bind(invitationId).first<{status:string}>();
+  if(state?.status!=='INVITED')return c.json({success:false,error:'Only pending invitations can be resent.'},409);
+  const token=createOpaqueToken(),timestamp=nowIso(),expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
+  await c.env.DB.prepare("UPDATE organization_invitations SET token_hash=?,expires_at=?,created_at=? WHERE id=? AND status='INVITED'").bind(await sha256(token),expiresAt,timestamp,invitationId).run();
+  const base=(c.env.APP_BASE_URL||'https://gst.iapfsai.com').replace(/\/$/,'');
+  const url=`${base}/invitations/team?token=${encodeURIComponent(token)}`;
+  const mail=await sendTransactionalEmail(c.env,invite.email,'IAPFSAI GST Cloud workspace invitation',safeEmailHtml('Workspace invitation',`You have been invited to join a workspace as ${invite.role}.`,url));
+  return c.json({success:true,emailDelivery:mail.sent?'sent':mail.reason==='NOT_CONFIGURED'?'not_configured':'failed',message:mail.sent?'A fresh invitation link was emailed.':'The invitation link could not be delivered. Configure the email provider and try again.'});
+});
+
 app.post('/api/organizations/invitations/accept', async (c) => {
   const auth=c.get('auth'),body=await c.req.json<{token:string}>();
   if(!body.token)return c.json({success:false,error:'Invitation token is required.'},400);
@@ -357,9 +375,13 @@ app.post('/api/organizations/invitations/accept', async (c) => {
   if(!invite)return c.json({success:false,error:'Invitation is invalid, expired or already accepted.'},400);
   if(invite.email.toLowerCase()!==auth.email.toLowerCase())return c.json({success:false,error:'Sign in using the exact email address to which this invitation was sent.'},403);
   const timestamp=nowIso();
+  const existingMembership=await c.env.DB.prepare('SELECT id,status FROM memberships WHERE user_id=? AND organization_id=?').bind(auth.userId,invite.organization_id).first<{id:string;status:string}>();
+  if(existingMembership?.status==='ACTIVE')return c.json({success:false,error:'You are already an active member of this organization.'},409);
   try{
     await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO memberships (id,user_id,organization_id,workspace_type,role,status,created_at) VALUES (?,?,?,?,?,'ACTIVE',?)").bind(newId('mem'),auth.userId,invite.organization_id,invite.workspace_type,invite.role,timestamp),
+      existingMembership
+        ? c.env.DB.prepare("UPDATE memberships SET workspace_type=?,role=?,status='ACTIVE',created_at=? WHERE id=?").bind(invite.workspace_type,invite.role,timestamp,existingMembership.id)
+        : c.env.DB.prepare("INSERT INTO memberships (id,user_id,organization_id,workspace_type,role,status,created_at) VALUES (?,?,?,?,?,'ACTIVE',?)").bind(newId('mem'),auth.userId,invite.organization_id,invite.workspace_type,invite.role,timestamp),
       c.env.DB.prepare("UPDATE organization_invitations SET status='ACCEPTED',accepted_at=?,accepted_by_user_id=? WHERE id=? AND status='INVITED'").bind(timestamp,auth.userId,invite.id),
       c.env.DB.prepare("INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)").bind(newId('aud'),invite.organization_id,auth.userId,'WORKSPACE_INVITATION_ACCEPTED','organization_invitation',invite.id,timestamp),
     ]);
