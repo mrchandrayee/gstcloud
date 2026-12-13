@@ -976,7 +976,7 @@ app.use('/api/business/*', requireAuth);
 
 app.get('/api/business/overview', async (c) => {
   const auth=c.get('auth'),organizationId=c.req.query('organizationId');
-  const access=await c.env.DB.prepare("undefined AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId || '').first();
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='business' AND status='ACTIVE' AND role IN ('owner','admin','accountant') AND organization_id IN (SELECT id FROM organizations WHERE status='ACTIVE')").bind(auth.userId,organizationId || '').first();
   if(!access)return c.json({success:false,error:'Business workspace access required.'},403);
   const [invoiceCount,draftCount,issuedCount,gstinCount,ewayCount,totalValue,recent]=await Promise.all([
     c.env.DB.prepare('SELECT COUNT(*) AS total FROM invoices WHERE organization_id=?').bind(organizationId).first<{total:number}>(),
