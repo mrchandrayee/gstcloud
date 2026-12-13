@@ -33,7 +33,7 @@ export default function CreateEwayBillPage(){
     if(!organizationId)return
     let active=true
     apiRequest<{success:true;invoices:Invoice[]}>(`/api/invoices?organizationId=${encodeURIComponent(organizationId)}`)
-      .then((result)=>{if(active){const issued=result.invoices.filter((invoice)=>invoice.status!=="DRAFT"&&invoice.status!=="CANCELLED");setInvoices(issued);if(issued[0])setInvoiceId(issued[0].id)}})
+      .then((result)=>{if(active){const issued=result.invoices.filter((invoice)=>invoice.status==="ISSUED");setInvoices(issued);if(issued[0])setInvoiceId(issued[0].id)}})
       .catch((err)=>{if(active)setError(err instanceof Error?err.message:"Unable to load invoices.")})
       .finally(()=>{if(active)setLoading(false)})
     return()=>{active=false}
