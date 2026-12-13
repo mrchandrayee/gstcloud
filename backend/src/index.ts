@@ -560,6 +560,50 @@ app.get('/api/invoices/:id', async (c) => {
   return c.json({success:true,invoice:{...invoice,items:items.results || []}});
 });
 
+
+app.put('/api/invoices/:id', async (c) => {
+  try {
+    const auth=c.get('auth'),id=c.req.param('id');
+    const body=await c.req.json<{
+      organizationId:string;gstRegistrationId:string;invoiceNumber:string;documentType:'INV';
+      invoiceDate:string;placeOfSupply:string;buyerGstin?:string;buyerName:string;buyerAddress?:string;buyerStateCode?:string;
+      reverseCharge?:boolean;notes?:string;items:Array<{description:string;hsnSac:string;quantity:number;unit:string;unitPrice:number;discountPercent?:number;gstRate:number;cess?:number}>;
+    }>();
+    const current=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string;role:string;workspace_type:string}>();
+    if(!current)return c.json({success:false,error:'Invoice not found.'},404);
+    if(current.workspace_type!=='business'||!['owner','admin','accountant'].includes(current.role))return c.json({success:false,error:'Business invoice editing permission is required.'},403);
+    if(current.status!=='DRAFT')return c.json({success:false,error:'Only draft invoices can be edited.'},409);
+    if(body.organizationId!==current.organization_id)return c.json({success:false,error:'Invoice organization cannot be changed.'},400);
+    if(!body.gstRegistrationId||! /^[A-Z0-9/-]{1,40}$/i.test(body.invoiceNumber||'')||!/^d{4}-d{2}-d{2}$/.test(body.invoiceDate||'')||!gstStateCodes.has(body.placeOfSupply||'')||body.documentType!=='INV'||!String(body.buyerName||'').trim()||!Array.isArray(body.items)||body.items.length<1||body.items.length>500)return c.json({success:false,error:'Invoice header or line items are incomplete or invalid.'},400);
+    const supplier=await c.env.DB.prepare("SELECT g.id,g.state_code FROM gst_registrations g WHERE g.id=? AND g.organization_id=?").bind(body.gstRegistrationId,current.organization_id).first<{id:string;state_code:string}>();
+    if(!supplier)return c.json({success:false,error:'Selected supplier GSTIN does not belong to this organization.'},400);
+    const duplicate=await c.env.DB.prepare('SELECT id FROM invoices WHERE organization_id=? AND gst_registration_id=? AND invoice_number=? AND id<>?').bind(current.organization_id,body.gstRegistrationId,body.invoiceNumber,id).first();
+    if(duplicate)return c.json({success:false,error:'This invoice number already exists for the selected GSTIN.'},409);
+    const buyerGstin=String(body.buyerGstin||'').trim().toUpperCase(),buyerStateCode=String(body.buyerStateCode||body.placeOfSupply);
+    if(buyerGstin&&!gstinPattern.test(buyerGstin))return c.json({success:false,error:'Buyer GSTIN format is invalid.'},400);
+    if(!gstStateCodes.has(buyerStateCode)||(buyerGstin&&buyerGstin.slice(0,2)!==buyerStateCode))return c.json({success:false,error:'Buyer state code must be valid and match the buyer GSTIN state prefix.'},400);
+    const isIntra=supplier.state_code===body.placeOfSupply,round=(value:number)=>Math.round((value+Number.EPSILON)*100)/100;
+    const computed=body.items.map((item,index)=>{
+      const quantity=Number(item.quantity),unitPrice=Number(item.unitPrice),discount=Number(item.discountPercent||0),rate=Number(item.gstRate),cess=Number(item.cess||0);
+      if(!String(item.description||'').trim()||!/^(d{4}|d{6}|d{8})$/.test(String(item.hsnSac||'').trim())||!Number.isFinite(quantity)||quantity<=0||quantity>1000000000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>1000000000000||!Number.isFinite(discount)||discount<0||discount>100||!Number.isFinite(rate)||!gstRates.has(rate)||!Number.isFinite(cess)||cess<0)throw new Error(`Invalid invoice item at line ${index+1}.`);
+      const taxable=round(quantity*unitPrice*(1-discount/100)),tax=round(taxable*rate/100),cgst=isIntra?round(tax/2):0,sgst=isIntra?round(tax-cgst):0,igst=isIntra?0:tax,total=round(taxable+tax+cess);
+      return{id:newId('itm'),lineNumber:index+1,description:String(item.description).trim(),hsnSac:String(item.hsnSac).trim(),quantity,unit:String(item.unit||'OTH').trim(),unitPrice,discountPercent:discount,taxableValue:taxable,gstRate:rate,cgst,sgst,igst,cess,lineTotal:total};
+    });
+    const raw=computed.reduce((acc,item)=>({taxable:acc.taxable+item.taxableValue,cgst:acc.cgst+item.cgst,sgst:acc.sgst+item.sgst,igst:acc.igst+item.igst,cess:acc.cess+item.cess,total:acc.total+item.lineTotal}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0});
+    const totals={taxable:round(raw.taxable),cgst:round(raw.cgst),sgst:round(raw.sgst),igst:round(raw.igst),cess:round(raw.cess),total:round(raw.total)},timestamp=nowIso();
+    const statements=[
+      c.env.DB.prepare("UPDATE invoices SET gst_registration_id=?,invoice_number=?,document_type='INV',invoice_date=?,place_of_supply=?,buyer_gstin=?,buyer_name=?,buyer_address=?,buyer_state_code=?,reverse_charge=?,notes=?,taxable_value=?,cgst=?,sgst=?,igst=?,cess=?,grand_total=?,updated_at=? WHERE id=? AND status='DRAFT'").bind(body.gstRegistrationId,body.invoiceNumber,body.invoiceDate,body.placeOfSupply,buyerGstin||null,String(body.buyerName).trim(),body.buyerAddress||null,buyerStateCode,body.reverseCharge?1:0,body.notes||null,totals.taxable,totals.cgst,totals.sgst,totals.igst,totals.cess,totals.total,timestamp,id),
+      c.env.DB.prepare('DELETE FROM invoice_items WHERE invoice_id=?').bind(id),
+      ...computed.map(item=>c.env.DB.prepare('INSERT INTO invoice_items (id,invoice_id,line_number,description,hsn_sac,quantity,unit,unit_price,discount_percent,taxable_value,gst_rate,cgst,sgst,igst,cess,line_total) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(item.id,id,item.lineNumber,item.description,item.hsnSac,item.quantity,item.unit,item.unitPrice,item.discountPercent,item.taxableValue,item.gstRate,item.cgst,item.sgst,item.igst,item.cess,item.lineTotal)),
+      c.env.DB.prepare('INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,metadata,created_at) VALUES (?,?,?,?,?,?,?,?)').bind(newId('aud'),current.organization_id,auth.userId,'INVOICE_DRAFT_UPDATED','invoice',id,JSON.stringify({invoiceNumber:body.invoiceNumber,grandTotal:totals.total}),timestamp),
+    ];
+    await c.env.DB.batch(statements);
+    return c.json({success:true,invoice:{id,invoiceNumber:body.invoiceNumber,status:'DRAFT',...totals,items:computed},message:'Draft invoice updated. No IRN or government submission has been made.'});
+  }catch(err){
+    return c.json({success:false,error:err instanceof Error?err.message:'Unable to update invoice draft.'},400);
+  }
+});
+
 app.post('/api/invoices/:id/issue', async (c) => {
   const auth=c.get('auth'), id=c.req.param('id'), timestamp=nowIso();
   const invoice=await c.env.DB.prepare("SELECT i.id,i.organization_id,i.status,m.role,m.workspace_type FROM invoices i JOIN memberships m ON m.organization_id=i.organization_id WHERE i.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string;status:string;role:string;workspace_type:string}>();
