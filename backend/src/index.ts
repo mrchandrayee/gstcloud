@@ -853,7 +853,7 @@ app.get('/v1/health', (c) => c.json({success:true,status:'available',version:'v1
 app.get('/v1/gstins', async (c) => {
   const rawKey=c.req.header('X-API-Key') || '';
   if(!rawKey)return c.json({success:false,error:'X-API-Key header is required.'},401);
-  const key=await c.env.DB.prepare("SELECT id,organization_id,scopes_json FROM api_credentials WHERE key_hash=? AND status='ACTIVE' AND environment='production' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string;scopes_json:string}>();
+  const key=await c.env.DB.prepare("SELECT id,organization_id,scopes_json FROM api_credentials WHERE key_hash=? AND status='ACTIVE' LIMIT 1").bind(await sha256(rawKey)).first<{id:string;organization_id:string;scopes_json:string}>();
   if(!key)return c.json({success:false,error:'API key is invalid or revoked.'},401);
   const scopes=JSON.parse(key.scopes_json) as string[];
   if(!scopes.includes('gstins:read'))return c.json({success:false,error:'The API key does not have gstins:read scope.'},403);
