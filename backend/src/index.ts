@@ -1037,35 +1037,35 @@ app.post('/api/returns/drafts', async (c) => {
     const invoices=[...invoiceMap.values()];
     const totals=invoices.reduce((acc,item)=>({taxable:acc.taxable+Number(item.header.taxable_value||0),cgst:acc.cgst+Number(item.header.cgst||0),sgst:acc.sgst+Number(item.header.sgst||0),igst:acc.igst+Number(item.header.igst||0),cess:acc.cess+Number(item.header.cess||0),grand:acc.grand+Number(item.header.grand_total||0)}),{taxable:0,cgst:0,sgst:0,igst:0,cess:0,grand:0});
     const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
-    const b2b:Record<string,unknown>[]=[];
-    const b2csMap=new Map<string,{pos:string;rate:number;taxable:number;cgst:number;sgst:number;igst:number;cess:number}>();
-    const hsnMap=new Map<string,{hsn:string;description:string;uqc:string;quantity:number;taxable:number;cgst:number;sgst:number;igst:number;cess:number}>();
+    const registeredRecipients=new Map<string,{gstin:string;invoices:Record<string,unknown>[]}>(),unregisteredMap=new Map<string,{placeOfSupply:string;rate:number;taxableValue:number;cgst:number;sgst:number;igst:number;cess:number}>(),hsnMap=new Map<string,{hsnSac:string;description:string;unit:string;quantity:number;taxableValue:number;cgst:number;sgst:number;igst:number;cess:number}>();
+    const formatDate=(value:string)=>{const [year,month,day]=value.split('-');return day+'-'+month+'-'+year};
     for(const entry of invoices) {
       const h=entry.header;
-      const items=entry.items.map((item)=>({
-        num:Number(item.line_number),
-        itm_det:{txval:round(Number(item.item_taxable||0)),rt:Number(item.gst_rate||0),iamt:round(Number(item.item_igst||0)),camt:round(Number(item.item_cgst||0)),samt:round(Number(item.item_sgst||0)),csamt:round(Number(item.item_cess||0))}
+      const lineItems=entry.items.map((item)=>({
+        lineNumber:Number(item.line_number),description:String(item.description),hsnSac:String(item.hsn_sac),quantity:Number(item.quantity||0),unit:String(item.unit),gstRate:Number(item.gst_rate||0),taxableValue:round(Number(item.item_taxable||0)),cgst:round(Number(item.item_cgst||0)),sgst:round(Number(item.item_sgst||0)),igst:round(Number(item.item_igst||0)),cess:round(Number(item.item_cess||0)),lineTotal:round(Number(item.line_total||0))
       }));
-      const invoice={inum:String(h.invoice_number),idt:String(h.invoice_date),val:round(Number(h.grand_total||0)),pos:String(h.place_of_supply),rchrg:Number(h.reverse_charge||0)?'Y':'N',inv_typ:'R',itms:items};
+      const invoiceSummary={invoiceNumber:String(h.invoice_number),invoiceDate:formatDate(String(h.invoice_date)),placeOfSupply:String(h.place_of_supply),invoiceValue:round(Number(h.grand_total||0)),taxableValue:round(Number(h.taxable_value||0)),cgst:round(Number(h.cgst||0)),sgst:round(Number(h.sgst||0)),igst:round(Number(h.igst||0)),cess:round(Number(h.cess||0)),items:lineItems};
       if(h.buyer_gstin) {
-        const recipient=String(h.buyer_gstin);
-        const existing=b2b.find((item)=>item.ctin===recipient) as {ctin:string;inv:unknown[]} | undefined;
-        if(existing)existing.inv.push(invoice);else b2b.push({ctin:recipient,inv:[invoice]});
+        const recipient=String(h.buyer_gstin),existing=registeredRecipients.get(recipient)||{gstin:recipient,invoices:[]};
+        existing.invoices.push(invoiceSummary);registeredRecipients.set(recipient,existing);
       } else {
         for(const item of entry.items) {
-          const key=`${String(h.place_of_supply)}|${Number(item.gst_rate||0)}`;
-          const current=b2csMap.get(key)||{pos:String(h.place_of_supply),rate:Number(item.gst_rate||0),taxable:0,cgst:0,sgst:0,igst:0,cess:0};
-          current.taxable+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);b2csMap.set(key,current);
+          const key=String(h.place_of_supply)+'|'+Number(item.gst_rate||0),current=unregisteredMap.get(key)||{placeOfSupply:String(h.place_of_supply),rate:Number(item.gst_rate||0),taxableValue:0,cgst:0,sgst:0,igst:0,cess:0};
+          current.taxableValue+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);unregisteredMap.set(key,current);
         }
       }
       for(const item of entry.items) {
-        const hsn=String(item.hsn_sac),current=hsnMap.get(hsn)||{hsn,description:String(item.description),uqc:String(item.unit),quantity:0,taxable:0,cgst:0,sgst:0,igst:0,cess:0};
-        current.quantity+=Number(item.quantity||0);current.taxable+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);hsnMap.set(hsn,current);
+        const code=String(item.hsn_sac),current=hsnMap.get(code)||{hsnSac:code,description:String(item.description),unit:String(item.unit),quantity:0,taxableValue:0,cgst:0,sgst:0,igst:0,cess:0};
+        current.quantity+=Number(item.quantity||0);current.taxableValue+=Number(item.item_taxable||0);current.cgst+=Number(item.item_cgst||0);current.sgst+=Number(item.item_sgst||0);current.igst+=Number(item.item_igst||0);current.cess+=Number(item.item_cess||0);hsnMap.set(code,current);
       }
     }
+    const taxSummary={taxableValue:round(totals.taxable),cgst:round(totals.cgst),sgst:round(totals.sgst),igst:round(totals.igst),cess:round(totals.cess),totalTax:round(totals.cgst+totals.sgst+totals.igst+totals.cess),invoiceValue:round(totals.grand)};
+    const source={invoiceCount:invoices.length,periodStart:from,periodEnd:to,selection:'Issued local invoice records only'};
+    const limitations=['This is an internal preparation summary, not an official GSTN offline-tool JSON or filing payload.','No GSTN, IRP or GSP submission has been made.','HSN/SAC validity, statutory tax-rate applicability, exemptions, special place-of-supply rules and return-table thresholds have not been independently verified.','Purchase register, GSTR-2B, input tax credit, reverse charge, credit/debit notes, exports, advances and amendments are not included.','Review and reconcile all source invoices with applicable GST law and the official portal before filing.'];
+    const salesRegister={registeredRecipients:[...registeredRecipients.values()],unregisteredSupplies:[...unregisteredMap.values()].map(item=>({...item,taxableValue:round(item.taxableValue),cgst:round(item.cgst),sgst:round(item.sgst),igst:round(item.igst),cess:round(item.cess)})),hsnSummary:[...hsnMap.values()].map(item=>({...item,quantity:round(item.quantity),taxableValue:round(item.taxableValue),cgst:round(item.cgst),sgst:round(item.sgst),igst:round(item.igst),cess:round(item.cess)}))};
     const payload=body.returnType==='GSTR1'
-      ? {gstin:gstin.gstin,fp:body.returnPeriod,b2b,b2cs:[...b2csMap.values()].map(x=>({pos:x.pos,sply_ty:gstin.state_code===x.pos?'INTRA':'INTER',typ:'OE',txval:round(x.taxable),rt:x.rate,iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)})),hsn:{data:[...hsnMap.values()].map(x=>({num:0,hsn_sc:x.hsn,desc:x.description,uqc:x.uqc,qty:round(x.quantity),txval:round(x.taxable),iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)}))},summary:{...totals,invoiceCount:invoices.length},draftOnly:true}
-      : {gstin:gstin.gstin,ret_period:body.returnPeriod,sup_details:{osup_det:{txval:round(totals.taxable),iamt:round(totals.igst),camt:round(totals.cgst),samt:round(totals.sgst),csamt:round(totals.cess)}},itc_elg:{},invoices:invoices.length,summary:{...totals},draftOnly:true};
+      ? {schemaVersion:'iapfsai.gst-return-preparation.v1',returnType:'GSTR1',gstin:gstin.gstin,returnPeriod:body.returnPeriod,source,salesRegister,taxSummary,limitations,draftOnly:true}
+      : {schemaVersion:'iapfsai.gst-return-preparation.v1',returnType:'GSTR3B',gstin:gstin.gstin,returnPeriod:body.returnPeriod,source,outwardTaxSummary:taxSummary,limitations,draftOnly:true};
     const id=newId('ret'),timestamp=nowIso(),payloadJson=JSON.stringify(payload);
     const existingDraft=await c.env.DB.prepare('SELECT id,status FROM return_drafts WHERE organization_id=? AND gst_registration_id=? AND return_type=? AND return_period=?').bind(body.organizationId,body.gstRegistrationId,body.returnType,body.returnPeriod).first<{id:string;status:string}>();
     if(existingDraft && existingDraft.status!=='DRAFT')return c.json({success:false,error:'A non-draft return already exists for this GSTIN and period. It cannot be overwritten.'},409);
