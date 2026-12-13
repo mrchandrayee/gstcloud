@@ -932,6 +932,17 @@ app.use('/api/admin/tenants*', requireAdmin);
 app.use('/api/admin/users*', requireAdmin);
 app.use('/api/admin/audit-logs', requireAdmin);
 
+app.get('/api/admin/overview', async (c) => {
+  const [tenants,users,invoices,apiRequests,unverified]=await Promise.all([
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM organizations WHERE status='ACTIVE'").first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM users WHERE status='ACTIVE'").first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM invoices").first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM api_request_logs").first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM users WHERE email_verified_at IS NULL").first<{total:number}>(),
+  ]);
+  return c.json({success:true,metrics:{activeTenants:tenants?.total || 0,activeUsers:users?.total || 0,invoices:invoices?.total || 0,apiRequests:apiRequests?.total || 0,pendingEmailVerification:unverified?.total || 0}});
+});
+
 app.get('/api/admin/tenants', async (c) => {
   const rows=await c.env.DB.prepare("SELECT o.id,o.name,o.legal_name,o.workspace_type,o.plan,o.status,o.created_at,(SELECT COUNT(*) FROM memberships m WHERE m.organization_id=o.id AND m.status='ACTIVE') AS members,(SELECT COUNT(*) FROM gst_registrations g WHERE g.organization_id=o.id) AS gstins,(SELECT COUNT(*) FROM invoices i WHERE i.organization_id=o.id) AS invoices FROM organizations o ORDER BY o.created_at DESC LIMIT 1000").all();
   return c.json({success:true,tenants:rows.results || []});
