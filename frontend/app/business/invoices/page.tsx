@@ -86,7 +86,7 @@ export default function BusinessInvoicesPage() {
       </div>
       <div className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-gray-200 bg-white p-4 sm:grid-cols-[1fr_220px_auto]">
         <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search invoice number or buyer" className="pl-9" /></div>
-        <Select value={status} onChange={(event) => setStatus(event.target.value)} options={[{value:"",label:"All statuses"},{value:"DRAFT",label:"Draft"},{value:"ISSUED",label:"Issued"},{value:"IRN_GENERATED",label:"IRN generated"},{value:"CANCELLED",label:"Cancelled"}]} />
+        <Select value={status} onChange={(event) => setStatus(event.target.value)} options={[{value:"",label:"All statuses"},{value:"DRAFT",label:"Draft"},{value:"ISSUED",label:"Issued"},]} />
         <Button variant="outline" onClick={() => void loadInvoices()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</Button>
       </div>
       {error && <Alert variant="error" className="mb-4">{error}</Alert>}
