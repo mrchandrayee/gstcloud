@@ -338,7 +338,7 @@ app.post('/api/auth/register', async (c) => {
     const body = await c.req.json<{
       fullName: string; email: string; mobile: string; password: string;
       workspaceType: 'business' | 'accountant' | 'developer';
-      organizationName: string; stateCode: string; gstin?: string;
+      organizationName: string; stateCode: string; gstin?: string; termsAccepted: boolean; privacyAccepted: boolean;
     }>();
     const fullName = String(body.fullName || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
@@ -354,6 +354,7 @@ app.post('/api/auth/register', async (c) => {
     if (!['business', 'accountant', 'developer'].includes(workspaceType)) return c.json({ success: false, error: 'Choose a valid workspace type.' }, 400);
     if (organizationName.length < 2 || organizationName.length > 150) return c.json({ success: false, error: 'Enter a valid organization name.' }, 400);
     if (!/^\d{2}$/.test(stateCode)) return c.json({ success: false, error: 'Choose a valid GST state code.' }, 400);
+    if (body.termsAccepted !== true || body.privacyAccepted !== true) return c.json({ success: false, error: 'You must accept the Terms of Service and Privacy Policy.' }, 400);
     if (gstin && (!gstinPattern.test(gstin) || gstin.slice(0, 2) !== stateCode)) return c.json({ success: false, error: 'GSTIN format or state code is invalid.' }, 400);
     const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').bind(email).first<{ id: string }>();
     if (existing) return c.json({ success: false, error: 'An account with this email already exists.' }, 409);
@@ -365,7 +366,7 @@ app.post('/api/auth/register', async (c) => {
     const passwordHash = await hashPassword(body.password);
     const role = workspaceType === 'accountant' ? 'principal' : 'owner';
     const statements = [
-      c.env.DB.prepare('INSERT INTO users (id,email,full_name,mobile,password_hash,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(userId,email,fullName,mobile,passwordHash,'ACTIVE',timestamp,timestamp),
+      c.env.DB.prepare('INSERT INTO users (id,email,full_name,mobile,password_hash,status,created_at,updated_at,terms_accepted_at,privacy_accepted_at,terms_version,privacy_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').bind(userId,email,fullName,mobile,passwordHash,'ACTIVE',timestamp,timestamp,timestamp,timestamp,'v1.0','v1.0'),
       c.env.DB.prepare('INSERT INTO organizations (id,name,legal_name,workspace_type,state_code,plan,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').bind(orgId,organizationName,organizationName,workspaceType,stateCode,'free','ACTIVE',timestamp,timestamp),
       c.env.DB.prepare('INSERT INTO memberships (id,user_id,organization_id,workspace_type,role,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(membershipId,userId,orgId,workspaceType,role,'ACTIVE',timestamp),
     ];
