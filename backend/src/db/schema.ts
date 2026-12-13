@@ -1,4 +1,4 @@
-import { sqliteTable, text, real, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, real, integer, index, uniqueIndex, primaryKey } from 'drizzle-orm/sqlite-core';
 // Core production platform schema. Matching SQL migrations are in drizzle/migrations.
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -245,4 +245,4 @@ export const authLoginAttempts = sqliteTable('auth_login_attempts', {
   windowStartedAt: text('window_started_at').notNull(),
   lockedUntil: text('locked_until'),
   updatedAt: text('updated_at').notNull(),
-}, (table) => [uniqueIndex('auth_login_attempts_email_ip_unique').on(table.email, table.ipAddress)]);
+}, (table) => [primaryKey({ columns: [table.email, table.ipAddress], name: 'auth_login_attempts_pk' }), index('auth_login_attempts_lock_idx').on(table.lockedUntil)]);
