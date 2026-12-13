@@ -5,7 +5,9 @@
   "main": "src/index.ts",
   "workers_dev": true,
   "compatibility_date": "2026-11-20",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "routes": [
     {
       "pattern": "gstapi.iapfsai.com",
@@ -22,13 +24,8 @@
     {
       "binding": "DB",
       "database_name": "iapfsaigstdb",
-      "database_id": "d9dd2dd1-33bc-4cc4-b890-eb4de90aa71c"
-    }
-  ],
-  "r2_buckets": [
-    {
-      "binding": "GST_VAULT",
-      "bucket_name": "iapfsaigst-vault"
+      "database_id": "d9dd2dd1-33bc-4cc4-b890-eb4de90aa71c",
+      "migrations_dir": "drizzle/migrations"
     }
   ]
 }
