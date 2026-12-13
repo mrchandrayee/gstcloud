@@ -83,6 +83,10 @@ The D1 schema currently contains clients, bank statements, transactions and GST 
 - Payment gateway credentials if subscription billing is enabled.
 - Production domain/DNS configuration and a documented secrets-rotation process.
 
+## Static analysis baseline
+
+The first repository-wide ESLint run reported **51 errors and 582 warnings** across the existing frontend codebase. Errors include unsafe `any` types, unescaped JSX entities, state updates inside effects and prefer-const violations. The lint step is temporarily non-blocking so that TypeScript checks and production builds can still run; this is technical debt to fix, not a clean lint result.
+
 ## Verification status
 
 The existing `main` branch had successful workflow runs on 2026-11-27. Those runs did not include a dedicated backend TypeScript validation job. The new branch adds that check; the resulting GitHub Actions run must pass before merge/deployment.
