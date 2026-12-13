@@ -15,7 +15,7 @@ export function AdminLayout({ children, breadcrumbs }: { children: React.ReactNo
     if (isHydrated && !isAuthenticated) { router.replace("/auth/login"); return }
     if (isHydrated && isAuthenticated && !canAccess("admin")) { router.replace("/workspace-select"); return }
     if (isHydrated && isAuthenticated && activeWorkspace?.workspaceType !== "admin") { router.replace("/workspace-select"); return }
-  }, [isAuthenticated, activeWorkspace, canAccess, router])
+  }, [isAuthenticated, isHydrated, activeWorkspace, canAccess, router])
 
   useEffect(() => {
     if (pathname) setLastVisitedPath(pathname)
