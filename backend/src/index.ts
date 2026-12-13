@@ -20,6 +20,7 @@ export type Env = {
   GST_GSP_BASE_URL?: string;
   GST_GSP_CLIENT_ID?: string;
   GST_GSP_CLIENT_SECRET?: string;
+  ADMIN_BOOTSTRAP_TOKEN?: string;
 };
 
 type SessionUser = { userId: string; email: string; fullName: string; sessionId: string };
@@ -897,6 +898,77 @@ app.get('/v1/invoices', async (c) => {
     c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,created_at) VALUES (?,?,?,?,?,?,?)').bind(newId('req'),key.id,key.organization_id,'GET','/v1/invoices',200,timestamp),
   ]);
   return c.json({success:true,data:rows.results || []});
+});
+
+
+const requireAdmin: MiddlewareHandler<AppEnv> = async (c,next) => {
+  const auth=await loadSession(c);
+  if(!auth)return c.json({success:false,error:'Authentication required.'},401);
+  const membership=await c.env.DB.prepare("SELECT m.role FROM memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.workspace_type='admin' AND m.status='ACTIVE' AND o.status='ACTIVE' LIMIT 1").bind(auth.userId).first<{role:string}>();
+  if(!membership || !['super_admin','operations','support','finance'].includes(membership.role))return c.json({success:false,error:'Platform administrator access required.'},403);
+  c.set('auth',auth);
+  await next();
+};
+
+app.use('/api/admin/bootstrap', requireAuth);
+app.post('/api/admin/bootstrap', async (c) => {
+  const auth=c.get('auth');
+  if(!c.env.ADMIN_BOOTSTRAP_TOKEN)return c.json({success:false,error:'Admin bootstrap is disabled. Configure ADMIN_BOOTSTRAP_TOKEN as a Worker secret.'},503);
+  const body=await c.req.json<{bootstrapToken:string;organizationName?:string}>();
+  if(body.bootstrapToken!==c.env.ADMIN_BOOTSTRAP_TOKEN)return c.json({success:false,error:'Invalid bootstrap token.'},403);
+  const existing=await c.env.DB.prepare("SELECT COUNT(*) AS total FROM memberships WHERE workspace_type='admin' AND role='super_admin' AND status='ACTIVE'").first<{total:number}>();
+  if((existing?.total || 0)>0)return c.json({success:false,error:'A platform super administrator has already been bootstrapped.'},409);
+  const orgId=newId('org'),membershipId=newId('mem'),timestamp=nowIso();
+  const name=String(body.organizationName || 'IAPFSAI Platform Administration').trim();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO organizations (id,name,legal_name,workspace_type,state_code,plan,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)").bind(orgId,name,name,'admin','00','enterprise','ACTIVE',timestamp,timestamp),
+    c.env.DB.prepare("INSERT INTO memberships (id,user_id,organization_id,workspace_type,role,status,created_at) VALUES (?,?,?,?,?,?,?)").bind(membershipId,auth.userId,orgId,'admin','super_admin','ACTIVE',timestamp),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,organization_id,user_id,action,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)").bind(newId('aud'),orgId,auth.userId,'ADMIN_BOOTSTRAPPED','organization',orgId,timestamp),
+  ]);
+  return c.json({success:true,message:'Platform administrator workspace created. Sign in again or refresh your session to load the admin workspace.'},201);
+});
+
+app.use('/api/admin/tenants*', requireAdmin);
+app.use('/api/admin/users*', requireAdmin);
+app.use('/api/admin/audit-logs', requireAdmin);
+
+app.get('/api/admin/tenants', async (c) => {
+  const rows=await c.env.DB.prepare("SELECT o.id,o.name,o.legal_name,o.workspace_type,o.plan,o.status,o.created_at,(SELECT COUNT(*) FROM memberships m WHERE m.organization_id=o.id AND m.status='ACTIVE') AS members,(SELECT COUNT(*) FROM gst_registrations g WHERE g.organization_id=o.id) AS gstins,(SELECT COUNT(*) FROM invoices i WHERE i.organization_id=o.id) AS invoices FROM organizations o ORDER BY o.created_at DESC LIMIT 1000").all();
+  return c.json({success:true,tenants:rows.results || []});
+});
+
+app.patch('/api/admin/tenants/:id/status', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const body=await c.req.json<{status:'ACTIVE'|'SUSPENDED'|'CLOSED'}>();
+  if(!['ACTIVE','SUSPENDED','CLOSED'].includes(body.status))return c.json({success:false,error:'Invalid tenant status.'},400);
+  const result=await c.env.DB.prepare("UPDATE organizations SET status=?,updated_at=? WHERE id=?").bind(body.status,nowIso(),id).run();
+  if(!result.meta.changes)return c.json({success:false,error:'Tenant not found.'},404);
+  await writeAudit(c.env.DB,{userId:auth.userId,action:'TENANT_STATUS_CHANGED',entityType:'organization',entityId:id,metadata:{status:body.status}});
+  return c.json({success:true,message:'Tenant status updated.'});
+});
+
+app.get('/api/admin/users', async (c) => {
+  const rows=await c.env.DB.prepare("SELECT u.id,u.email,u.full_name,u.mobile,u.status,u.email_verified_at,u.created_at,(SELECT COUNT(*) FROM memberships m WHERE m.user_id=u.id AND m.status='ACTIVE') AS workspaces FROM users u ORDER BY u.created_at DESC LIMIT 1000").all();
+  return c.json({success:true,users:rows.results || []});
+});
+
+app.patch('/api/admin/users/:id/status', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const membership=await c.env.DB.prepare("SELECT role FROM memberships WHERE user_id=? AND workspace_type='admin' AND status='ACTIVE' LIMIT 1").bind(auth.userId).first<{role:string}>();
+  if(membership?.role!=='super_admin')return c.json({success:false,error:'Only a super administrator can change user status.'},403);
+  if(id===auth.userId)return c.json({success:false,error:'You cannot suspend your own active administrator account.'},400);
+  const body=await c.req.json<{status:'ACTIVE'|'SUSPENDED'}>();
+  if(!['ACTIVE','SUSPENDED'].includes(body.status))return c.json({success:false,error:'Invalid user status.'},400);
+  const result=await c.env.DB.prepare('UPDATE users SET status=?,updated_at=? WHERE id=?').bind(body.status,nowIso(),id).run();
+  if(!result.meta.changes)return c.json({success:false,error:'User not found.'},404);
+  if(body.status==='SUSPENDED')await c.env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+  await writeAudit(c.env.DB,{userId:auth.userId,action:'USER_STATUS_CHANGED',entityType:'user',entityId:id,metadata:{status:body.status}});
+  return c.json({success:true,message:'User status updated.'});
+});
+
+app.get('/api/admin/audit-logs', async (c) => {
+  const rows=await c.env.DB.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 500').all();
+  return c.json({success:true,logs:rows.results || []});
 });
 
 app.get('/api/integrations/status', (c) => c.json({
