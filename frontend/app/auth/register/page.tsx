@@ -18,7 +18,7 @@ const accountTypes = [
     icon: Building2,
     title: "Business Owner",
     description: "Generate e-invoices and manage GST compliance for your company",
-    features: ["E-Invoice generation (IRN)", "GSTIN management", "E-Way Bills"],
+    features: ["Invoice drafts and records", "GSTIN management", "E-Way Bill draft preparation"],
     color: "blue",
   },
   {
@@ -26,7 +26,7 @@ const accountTypes = [
     icon: Users,
     title: "Accountant / CA Firm",
     description: "Manage GST compliance for multiple client businesses",
-    features: ["Multi-client workspace", "Filing calendar", "Compliance reports"],
+    features: ["Client consent invitations", "Invoice-backed return drafts", "Client access management"],
     color: "green",
   },
   {
@@ -34,7 +34,7 @@ const accountTypes = [
     icon: Code,
     title: "Developer / Integrator",
     description: "Integrate GST and e-invoice APIs into your software product",
-    features: ["REST API access", "Sandbox testing", "Webhooks & logs"],
+    features: ["Scoped read-only API keys", "GSTIN and invoice endpoints", "Request logs and analytics"],
     color: "purple",
   },
 ]
@@ -46,10 +46,7 @@ const colorMap = {
 }
 
 const INDIAN_STATES = [
-  { value: "27", label: "Maharashtra" }, { value: "29", label: "Karnataka" },
-  { value: "07", label: "Delhi" }, { value: "24", label: "Gujarat" },
-  { value: "33", label: "Tamil Nadu" }, { value: "09", label: "Uttar Pradesh" },
-  { value: "19", label: "West Bengal" }, { value: "36", label: "Telangana" },
+  {value:"01",label:"Jammu and Kashmir"},{value:"02",label:"Himachal Pradesh"},{value:"03",label:"Punjab"},{value:"04",label:"Chandigarh"},{value:"05",label:"Uttarakhand"},{value:"06",label:"Haryana"},{value:"07",label:"Delhi"},{value:"08",label:"Rajasthan"},{value:"09",label:"Uttar Pradesh"},{value:"10",label:"Bihar"},{value:"11",label:"Sikkim"},{value:"12",label:"Arunachal Pradesh"},{value:"13",label:"Nagaland"},{value:"14",label:"Manipur"},{value:"15",label:"Mizoram"},{value:"16",label:"Tripura"},{value:"17",label:"Meghalaya"},{value:"18",label:"Assam"},{value:"19",label:"West Bengal"},{value:"20",label:"Jharkhand"},{value:"21",label:"Odisha"},{value:"22",label:"Chhattisgarh"},{value:"23",label:"Madhya Pradesh"},{value:"24",label:"Gujarat"},{value:"26",label:"Dadra and Nagar Haveli and Daman and Diu"},{value:"27",label:"Maharashtra"},{value:"29",label:"Karnataka"},{value:"30",label:"Goa"},{value:"31",label:"Lakshadweep"},{value:"32",label:"Kerala"},{value:"33",label:"Tamil Nadu"},{value:"34",label:"Puducherry"},{value:"35",label:"Andaman and Nicobar Islands"},{value:"36",label:"Telangana"},{value:"37",label:"Andhra Pradesh"},{value:"38",label:"Ladakh"}
 ]
 
 export default function RegisterPage() {
@@ -93,6 +90,8 @@ export default function RegisterPage() {
           organizationName: form.companyName,
           stateCode: form.state,
           gstin: form.gstin || undefined,
+          termsAccepted: form.terms,
+          privacyAccepted: form.privacy,
         },
       })
       router.push(`/auth/verify-email?email=${encodeURIComponent(form.email)}&notice=${encodeURIComponent(response.message)}`)
@@ -161,7 +160,7 @@ export default function RegisterPage() {
           {/* Admin card — invite only */}
           <div className="p-4 rounded-xl border-2 border-dashed border-gray-200 text-center opacity-60 mb-6">
             <p className="text-sm font-medium text-gray-500">🔒 Platform Admin</p>
-            <p className="text-xs text-gray-400 mt-0.5">Invite-only. Contact <span className="text-blue-500">hr@iapfsai.com</span></p>
+            <p className="text-xs text-gray-400 mt-0.5">Created only by an authorized platform operator. Public self-registration is disabled.</p>
           </div>
 
           <Button
