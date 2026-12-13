@@ -509,6 +509,7 @@ app.post('/api/auth/reset-password', async (c) => {
 
 app.use('/api/me', requireAuth);
 app.use('/api/organizations', requireAuth);
+app.use('/api/organizations/*', requireAuth);
 app.use('/api/gstins', requireAuth);
 app.use('/api/gstins/*', requireAuth);
 app.use('/api/invoices', requireAuth);
@@ -529,6 +530,28 @@ app.get('/api/organizations', async (c) => {
     "SELECT o.id,o.name,o.legal_name,o.workspace_type,o.state_code,o.plan,o.status,m.role,m.id AS membership_id FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE m.user_id=? AND m.status='ACTIVE' AND o.status='ACTIVE' ORDER BY o.created_at"
   ).bind(auth.userId).all();
   return c.json({success:true,organizations:result.results || []});
+});
+
+
+app.get('/api/organizations/:id', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT o.* FROM organizations o JOIN memberships m ON m.organization_id=o.id WHERE o.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first();
+  if(!row)return c.json({success:false,error:'Organization not found.'},404);
+  return c.json({success:true,organization:row});
+});
+
+app.patch('/api/organizations/:id', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const body=await c.req.json<{name:string;legalName:string;stateCode:string}>();
+  const member=await c.env.DB.prepare("SELECT role FROM memberships WHERE organization_id=? AND user_id=? AND status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{role:string}>();
+  if(!member)return c.json({success:false,error:'Organization access required.'},403);
+  if(!['owner','admin','principal','super_admin'].includes(member.role))return c.json({success:false,error:'You do not have permission to edit organization details.'},403);
+  const name=String(body.name||'').trim(),legalName=String(body.legalName||'').trim(),stateCode=String(body.stateCode||'');
+  if(name.length<2||name.length>150||legalName.length<2||legalName.length>200||!/^\d{2}$/.test(stateCode))return c.json({success:false,error:'Enter a valid organization name, legal name and state code.'},400);
+  const timestamp=nowIso();
+  await c.env.DB.prepare('UPDATE organizations SET name=?,legal_name=?,state_code=?,updated_at=? WHERE id=?').bind(name,legalName,stateCode,timestamp,id).run();
+  await writeAudit(c.env.DB,{organizationId:id,userId:auth.userId,action:'ORGANIZATION_PROFILE_UPDATED',entityType:'organization',entityId:id});
+  return c.json({success:true,organization:{id,name,legal_name:legalName,state_code:stateCode,updated_at:timestamp}});
 });
 
 app.get('/api/gstins', async (c) => {
