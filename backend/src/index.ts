@@ -1076,11 +1076,13 @@ app.post('/api/returns/drafts', async (c) => {
       }
     }
     const payload=body.returnType==='GSTR1'
-      ? {gstin:gstin.gstin,fp:body.returnPeriod,b2b,b2cs:[...b2csMap.values()].map(x=>({pos:x.pos,sply_ty:'INTRA',typ:'OE',txval:round(x.taxable),rt:x.rate,iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)})),hsn:{data:[...hsnMap.values()].map(x=>({num:0,hsn_sc:x.hsn,desc:x.description,uqc:x.uqc,qty:round(x.quantity),txval:round(x.taxable),iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)}))},summary:{...totals,invoiceCount:invoices.length},draftOnly:true}
+      ? {gstin:gstin.gstin,fp:body.returnPeriod,b2b,b2cs:[...b2csMap.values()].map(x=>({pos:x.pos,sply_ty:gstin.state_code===x.pos?'INTRA':'INTER',typ:'OE',txval:round(x.taxable),rt:x.rate,iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)})),hsn:{data:[...hsnMap.values()].map(x=>({num:0,hsn_sc:x.hsn,desc:x.description,uqc:x.uqc,qty:round(x.quantity),txval:round(x.taxable),iamt:round(x.igst),camt:round(x.cgst),samt:round(x.sgst),csamt:round(x.cess)}))},summary:{...totals,invoiceCount:invoices.length},draftOnly:true}
       : {gstin:gstin.gstin,ret_period:body.returnPeriod,sup_details:{osup_det:{txval:round(totals.taxable),iamt:round(totals.igst),camt:round(totals.cgst),samt:round(totals.sgst),csamt:round(totals.cess)}},itc_elg:{},invoices:invoices.length,summary:{...totals},draftOnly:true};
     const id=newId('ret'),timestamp=nowIso(),payloadJson=JSON.stringify(payload);
-    await c.env.DB.prepare("INSERT INTO return_drafts (id,organization_id,gst_registration_id,return_type,return_period,status,source_invoice_count,taxable_value,cgst,sgst,igst,cess,payload_json,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(organization_id,gst_registration_id,return_type,return_period) DO UPDATE SET source_invoice_count=excluded.source_invoice_count,taxable_value=excluded.taxable_value,cgst=excluded.cgst,sgst=excluded.sgst,igst=excluded.igst,cess=excluded.cess,payload_json=excluded.payload_json,created_by=excluded.created_by,updated_at=excluded.updated_at WHERE return_drafts.status='DRAFT'")
-      .bind(id,body.organizationId,body.gstRegistrationId,body.returnType,body.returnPeriod,'DRAFT',invoices.length,round(totals.taxable),round(totals.cgst),round(totals.sgst),round(totals.igst),round(totals.cess),payloadJson,auth.userId,timestamp,timestamp).run();
+    const existingDraft=await c.env.DB.prepare('SELECT id,status FROM return_drafts WHERE organization_id=? AND gst_registration_id=? AND return_type=? AND return_period=?').bind(body.organizationId,body.gstRegistrationId,body.returnType,body.returnPeriod).first<{id:string;status:string}>();
+    if(existingDraft && existingDraft.status!=='DRAFT')return c.json({success:false,error:'A non-draft return already exists for this GSTIN and period. It cannot be overwritten.'},409);
+    await c.env.DB.prepare("INSERT INTO return_drafts (id,organization_id,gst_registration_id,accountant_client_id,return_type,return_period,status,source_invoice_count,taxable_value,cgst,sgst,igst,cess,payload_json,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(organization_id,gst_registration_id,return_type,return_period) DO UPDATE SET accountant_client_id=excluded.accountant_client_id,source_invoice_count=excluded.source_invoice_count,taxable_value=excluded.taxable_value,cgst=excluded.cgst,sgst=excluded.sgst,igst=excluded.igst,cess=excluded.cess,payload_json=excluded.payload_json,created_by=excluded.created_by,updated_at=excluded.updated_at WHERE return_drafts.status='DRAFT'")
+      .bind(id,body.organizationId,body.gstRegistrationId,body.accountantClientId || null,body.returnType,body.returnPeriod,'DRAFT',invoices.length,round(totals.taxable),round(totals.cgst),round(totals.sgst),round(totals.igst),round(totals.cess),payloadJson,auth.userId,timestamp,timestamp).run();
     const saved=await c.env.DB.prepare("SELECT id,status,source_invoice_count,taxable_value,cgst,sgst,igst,cess,payload_json,created_at,updated_at FROM return_drafts WHERE organization_id=? AND gst_registration_id=? AND return_type=? AND return_period=?").bind(body.organizationId,body.gstRegistrationId,body.returnType,body.returnPeriod).first();
     await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'GST_RETURN_DRAFT_GENERATED',entityType:'return_draft',entityId:String(saved?.id),metadata:{returnType:body.returnType,returnPeriod:body.returnPeriod,sourceInvoices:invoices.length}});
     return c.json({success:true,draft:saved,message:'Draft prepared from issued invoice records. It is not a GSTN filing payload and must be reconciled and reviewed before use.'},201);
@@ -1089,19 +1091,41 @@ app.post('/api/returns/drafts', async (c) => {
   }
 });
 
+
+app.get('/api/accountant/clients/:id/gstins', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const client=await c.env.DB.prepare("SELECT ac.client_organization_id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND ac.status='ACTIVE' AND ac.client_organization_id IS NOT NULL AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(id,auth.userId).first<{client_organization_id:string}>();
+  if(!client)return c.json({success:false,error:'No accepted client delegation exists for this client.'},403);
+  const rows=await c.env.DB.prepare('SELECT id,gstin,legal_name,trade_name,state_code,status FROM gst_registrations WHERE organization_id=? ORDER BY gstin').bind(client.client_organization_id).all();
+  return c.json({success:true,gstins:rows.results||[],organizationId:client.client_organization_id});
+});
+
+app.get('/api/accountant/clients/:id/invoices', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const client=await c.env.DB.prepare("SELECT ac.client_organization_id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND ac.status='ACTIVE' AND ac.client_organization_id IS NOT NULL AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(id,auth.userId).first<{client_organization_id:string}>();
+  if(!client)return c.json({success:false,error:'No accepted client delegation exists for this client.'},403);
+  const rows=await c.env.DB.prepare("SELECT id,invoice_number,invoice_date,buyer_name,buyer_gstin,status,taxable_value,grand_total FROM invoices WHERE organization_id=? ORDER BY invoice_date DESC LIMIT 500").bind(client.client_organization_id).all();
+  return c.json({success:true,invoices:rows.results||[],organizationId:client.client_organization_id});
+});
+
 app.get('/api/returns/drafts', async (c) => {
-  const auth=c.get('auth'),organizationId=c.req.query('organizationId'),period=c.req.query('returnPeriod');
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId'),period=c.req.query('returnPeriod'),accountantClientId=c.req.query('accountantClientId');
   if(!organizationId)return c.json({success:false,error:'organizationId is required.'},400);
   const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE' AND workspace_type IN ('business','accountant')").bind(auth.userId,organizationId).first();
-  if(!access)return c.json({success:false,error:'Organization access required.'},403);
-  const rows=await c.env.DB.prepare("SELECT rd.*,g.gstin FROM return_drafts rd JOIN gst_registrations g ON g.id=rd.gst_registration_id WHERE rd.organization_id=? AND (? IS NULL OR rd.return_period=?) ORDER BY rd.return_period DESC,rd.created_at DESC").bind(organizationId,period||null,period||null).all();
+  let delegated=false;
+  if(!access && accountantClientId){const link=await c.env.DB.prepare("SELECT id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(accountantClientId,organizationId,auth.userId).first();delegated=Boolean(link)}
+  if(!access&&!delegated)return c.json({success:false,error:'Organization access required.'},403);
+  const rows=await c.env.DB.prepare("SELECT rd.*,g.gstin FROM return_drafts rd JOIN gst_registrations g ON g.id=rd.gst_registration_id WHERE rd.organization_id=? AND (? IS NULL OR rd.return_period=?) AND (? IS NULL OR rd.accountant_client_id=?) ORDER BY rd.return_period DESC,rd.created_at DESC").bind(organizationId,period||null,period||null,accountantClientId||null,accountantClientId||null).all();
   return c.json({success:true,drafts:rows.results||[]});
 });
 
 app.post('/api/returns/drafts/:id/submit', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
-  const row=await c.env.DB.prepare("SELECT rd.id FROM return_drafts rd JOIN memberships m ON m.organization_id=rd.organization_id WHERE rd.id=? AND m.user_id=? AND m.status='ACTIVE'").bind(id,auth.userId).first();
+  const row=await c.env.DB.prepare("SELECT rd.id,rd.organization_id,rd.accountant_client_id FROM return_drafts rd WHERE rd.id=?").bind(id).first<{id:string;organization_id:string;accountant_client_id:string|null}>();
   if(!row)return c.json({success:false,error:'Return draft not found.'},404);
+  const own=await c.env.DB.prepare("SELECT id FROM memberships WHERE organization_id=? AND user_id=? AND status='ACTIVE'").bind(row.organization_id,auth.userId).first();
+  let delegated=false;if(!own&&row.accountant_client_id){const link=await c.env.DB.prepare("SELECT ac.id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND ac.client_organization_id=? AND ac.status='ACTIVE' AND m.user_id=? AND m.status='ACTIVE'").bind(row.accountant_client_id,row.organization_id,auth.userId).first();delegated=Boolean(link)}
+  if(!own&&!delegated)return c.json({success:false,error:'Return draft not found.'},404);
   return c.json({success:false,code:'GSTN_FILING_NOT_CONFIGURED',error:'GSTN/GSP filing integration is not implemented. This draft has not been submitted and remains unchanged.'},503);
 });
 
