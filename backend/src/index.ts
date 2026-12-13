@@ -751,7 +751,7 @@ app.get('/api/developer/credentials', async (c) => {
 app.post('/api/developer/credentials', async (c) => {
   try {
     const auth=c.get('auth');
-    const body=await c.req.json<{organizationId:string;name:string;environment:'sandbox'|'production';scopes?:string[]}>();
+    const body=await c.req.json<{organizationId:string;name:string;environment:'production';scopes?:string[]}>();
     const name=String(body.name || '').trim();
     if(!body.organizationId || name.length<2 || name.length>80 || body.environment !== 'production') return c.json({success:false,error:'Provide a valid key name, organization and environment.'},400);
     const membership=await c.env.DB.prepare("SELECT role FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first<{role:string}>();
