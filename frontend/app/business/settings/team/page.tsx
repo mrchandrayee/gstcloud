@@ -1,187 +1,32 @@
 "use client"
-import { useState } from "react"
+
+import { useCallback,useEffect,useState } from "react"
 import { BusinessLayout } from "@/components/layout/business/layout"
 import { PageHeader } from "@/components/business/page-header"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
-import { Badge } from "@/components/ui/badge"
-import { Modal, ConfirmDialog } from "@/components/ui/modal"
 import { Alert } from "@/components/feedback/alert"
-import { useToast } from "@/components/ui/toast"
-import { MOCK_TEAM } from "@/lib/mock/business"
-import { TeamMember, BusinessRole } from "@/types/business"
-import { getInitials } from "@/lib/utils"
-import { UserPlus, Mail, Trash2, Shield, ChevronDown } from "lucide-react"
+import { apiRequest } from "@/lib/api"
+import { useWorkspaceStore } from "@/lib/workspace-store"
+import { RefreshCw,Send,UserRound,UserX } from "lucide-react"
 
-const roleCfg: Record<BusinessRole, { label: string; desc: string; variant: "info" | "success" | "warning" | "default" | "navy" }> = {
-  owner:      { label: "Owner",      desc: "Full access including billing",         variant: "navy"    },
-  admin:      { label: "Admin",      desc: "Manage invoices and GSTINs",            variant: "info"    },
-  accountant: { label: "Accountant", desc: "Create and view invoices only",         variant: "success" },
-  viewer:     { label: "Viewer",     desc: "Read-only access to invoices/reports",  variant: "default" },
-}
-
-export default function TeamPage() {
-  const { success, error: toastError } = useToast()
-  const [inviteOpen, setInviteOpen] = useState(false)
-  const [removeTarget, setRemoveTarget] = useState<TeamMember | null>(null)
-  const [inviteName, setInviteName] = useState("")
-  const [inviteEmail, setInviteEmail] = useState("")
-  const [inviteRole, setInviteRole] = useState<BusinessRole>("viewer")
-  const [inviting, setInviting] = useState(false)
-  const [removing, setRemoving] = useState(false)
-
-  const handleInvite = async () => {
-    if (!inviteEmail || !inviteName) return
-    setInviting(true)
-    await new Promise((r) => setTimeout(r, 900))
-    setInviting(false)
-    setInviteOpen(false)
-    setInviteName("")
-    setInviteEmail("")
-    success("Invitation Sent", `${inviteEmail} has been invited as ${roleCfg[inviteRole].label}.`)
-  }
-
-  const handleRemove = async () => {
-    setRemoving(true)
-    await new Promise((r) => setTimeout(r, 800))
-    setRemoving(false)
-    setRemoveTarget(null)
-    success("Member Removed", `${removeTarget?.name} has been removed from the workspace.`)
-  }
-
-  return (
-    <BusinessLayout breadcrumbs={[
-      { label: "Dashboard", href: "/business/dashboard" },
-      { label: "Settings", href: "/business/settings" },
-      { label: "Team Members" },
-    ]}>
-      <PageHeader
-        title="Team Members"
-        subtitle={`${MOCK_TEAM.length} members · Growth Plan allows up to 5`}
-        actions={
-          <Button size="sm" onClick={() => setInviteOpen(true)}>
-            <UserPlus className="w-4 h-4" />
-            Invite Member
-          </Button>
-        }
-      />
-
-      {/* Role summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-        {(Object.keys(roleCfg) as BusinessRole[]).map((role) => (
-          <div key={role} className="bg-white border border-gray-200 rounded-xl p-4">
-            <div className="flex items-center justify-between mb-1">
-              <Badge variant={roleCfg[role].variant}>{roleCfg[role].label}</Badge>
-              <span className="text-lg font-bold text-gray-900">
-                {MOCK_TEAM.filter((m) => m.role === role).length}
-              </span>
-            </div>
-            <p className="text-xs text-gray-400">{roleCfg[role].desc}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Members list */}
-      <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-        <div className="px-5 py-4 border-b border-gray-100">
-          <h3 className="text-sm font-semibold text-gray-900">Members</h3>
-        </div>
-        <div className="divide-y divide-gray-50">
-          {MOCK_TEAM.map((member) => (
-            <div key={member.id} className="flex items-center gap-4 px-5 py-4">
-              <div className="w-10 h-10 bg-[#1E3A5F] rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0">
-                {getInitials(member.name)}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-gray-900">{member.name}</p>
-                  {member.role === "owner" && (
-                    <Shield className="w-3.5 h-3.5 text-blue-600" />
-                  )}
-                </div>
-                <p className="text-xs text-gray-500">{member.email}</p>
-                {member.lastActive && (
-                  <p className="text-xs text-gray-400 mt-0.5">
-                    Last active: {member.lastActive.slice(0, 10)}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <Badge variant={roleCfg[member.role].variant}>
-                  {roleCfg[member.role].label}
-                </Badge>
-                <Badge variant={member.status === "active" ? "success" : "warning"} dot>
-                  {member.status === "invited" ? "Pending" : "Active"}
-                </Badge>
-                {member.role !== "owner" && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setRemoveTarget(member)}
-                    className="text-red-400 hover:text-red-600 hover:bg-red-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Invite modal */}
-      <Modal
-        open={inviteOpen}
-        onClose={() => setInviteOpen(false)}
-        title="Invite Team Member"
-        description="They will receive an email with instructions to join."
-        size="sm"
-        footer={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setInviteOpen(false)}>Cancel</Button>
-            <Button size="sm" onClick={handleInvite} loading={inviting}
-              disabled={!inviteEmail || !inviteName}>
-              <Mail className="w-4 h-4" />
-              Send Invitation
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <Input label="Full Name *" value={inviteName}
-            onChange={(e) => setInviteName(e.target.value)} placeholder="Priya Sharma" required />
-          <Input label="Work Email *" type="email" value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)} placeholder="priya@company.com" required />
-          <Select
-            label="Role"
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value as BusinessRole)}
-            options={[
-              { value: "admin", label: "Admin — Manage invoices & GSTINs" },
-              { value: "accountant", label: "Accountant — Create & view invoices" },
-              { value: "viewer", label: "Viewer — Read-only access" },
-            ]}
-          />
-          <Alert variant="info" icon>
-            {inviteRole === "admin" && "Admins can manage all invoices, GSTINs and team members (except billing)."}
-            {inviteRole === "accountant" && "Accountants can create and view invoices and generate e-way bills."}
-            {inviteRole === "viewer" && "Viewers can only read invoices and reports. They cannot create or modify anything."}
-          </Alert>
-        </div>
-      </Modal>
-
-      {/* Remove confirm */}
-      <ConfirmDialog
-        open={!!removeTarget}
-        onClose={() => setRemoveTarget(null)}
-        onConfirm={handleRemove}
-        title="Remove Team Member"
-        message={`Remove ${removeTarget?.name} from this workspace? They will lose all access immediately.`}
-        confirmLabel="Yes, Remove"
-        variant="danger"
-        loading={removing}
-      />
-    </BusinessLayout>
-  )
+type Member={membership_id:string;role:string;status:string;created_at:string;user_id:string;full_name:string;email:string;mobile:string}
+type Invitation={id:string;email:string;role:string;status:string;expires_at:string;created_at:string}
+export default function BusinessTeamPage(){
+ const organizationId=useWorkspaceStore((state)=>state.activeWorkspace?.membership.organizationId)
+ const [members,setMembers]=useState<Member[]>([]),[invitations,setInvitations]=useState<Invitation[]>([])
+ const [email,setEmail]=useState(""),[role,setRole]=useState("accountant")
+ const [loading,setLoading]=useState(true),[sending,setSending]=useState(false),[revoking,setRevoking]=useState<string|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState("")
+ const load=useCallback(async()=>{if(!organizationId)return;setLoading(true);setError("");try{const result=await apiRequest<{success:true;members:Member[];invitations:Invitation[]}>(`/api/organizations/${organizationId}/members`);setMembers(result.members);setInvitations(result.invitations)}catch(err){setError(err instanceof Error?err.message:"Unable to load team members.")}finally{setLoading(false)}},[organizationId])
+ useEffect(()=>{void load()},[load])
+ const invite=async(event:React.FormEvent)=>{event.preventDefault();if(!organizationId)return;setSending(true);setError("");setNotice("");try{const result=await apiRequest<{success:true;message:string}>(`/api/organizations/${organizationId}/invitations`,{method:"POST",body:{email,role}});setNotice(result.message);setEmail("");await load()}catch(err){setError(err instanceof Error?err.message:"Unable to create invitation.")}finally{setSending(false)}}
+ const revoke=async(id:string)=>{if(!organizationId||!window.confirm("Revoke this member's organization access?"))return;setRevoking(id);setError("");try{await apiRequest(`/api/organizations/${organizationId}/members/${id}`,{method:"DELETE"});await load()}catch(err){setError(err instanceof Error?err.message:"Unable to revoke membership.")}finally{setRevoking(null)}}
+ return <BusinessLayout breadcrumbs={[{label:"Dashboard",href:"/business/dashboard"},{label:"Company profile",href:"/business/settings/company"},{label:"Team"}]}><PageHeader title="Team access" subtitle="Invite people into this organization with role-based workspace access."/>
+ {error&&<Alert variant="error" className="mb-4">{error}</Alert>}{notice&&<Alert variant="info" className="mb-4">{notice}</Alert>}
+ <form onSubmit={invite} className="mb-5 grid gap-3 rounded-xl border bg-white p-5 sm:grid-cols-[1fr_220px_auto]"><Input label="Invite email" type="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="person@company.com"/><Select label="Workspace role" value={role} onChange={(e)=>setRole(e.target.value)} options={[{value:"admin",label:"Administrator"},{value:"accountant",label:"Accountant"},{value:"viewer",label:"Viewer"}]}/><Button type="submit" className="self-end" loading={sending}><Send className="mr-2 h-4 w-4"/>Send invitation</Button></form>
+ <section className="overflow-hidden rounded-xl border bg-white"><div className="flex items-center justify-between border-b p-4"><h2 className="font-semibold">Members</h2><Button size="sm" variant="outline" onClick={()=>void load()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4"/>Refresh</Button></div>{loading?<p className="p-8 text-sm text-gray-500">Loading members…</p>:<div className="divide-y">{members.map(member=><div key={member.membership_id} className="flex items-center justify-between gap-3 p-4"><div className="flex items-center gap-3"><UserRound className="h-8 w-8 rounded-full bg-slate-100 p-1.5 text-slate-500"/><div><p className="font-medium">{member.full_name}</p><p className="text-xs text-gray-500">{member.email} · {member.role} · {member.status}</p></div></div><Button size="xs" variant="ghost" disabled={member.role==="owner"||member.user_id===useWorkspaceStore.getState().user?.id||revoking===member.membership_id} onClick={()=>void revoke(member.membership_id)}><UserX className="mr-1 h-3.5 w-3.5"/>Revoke</Button></div>)}</div>}</section>
+ <section className="mt-5 overflow-hidden rounded-xl border bg-white"><div className="border-b p-4 font-semibold">Pending invitations</div>{invitations.length===0?<p className="p-5 text-sm text-gray-500">No pending invitations.</p>:<div className="divide-y">{invitations.map(invite=><div key={invite.id} className="flex items-center justify-between p-4 text-sm"><div><p className="font-medium">{invite.email}</p><p className="text-xs text-gray-500">{invite.role} · Expires {new Date(invite.expires_at).toLocaleDateString()}</p></div><span className="rounded-full bg-amber-100 px-2 py-1 text-xs text-amber-800">INVITED</span></div>)}</div>}</section>
+ <p className="mt-3 text-xs text-gray-500">Invitation email delivery requires the configured transactional email provider. Membership is created only after the invited person signs in with the invited email and accepts.</p>
+ </BusinessLayout>
 }
