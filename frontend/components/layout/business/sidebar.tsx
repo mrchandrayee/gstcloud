@@ -4,13 +4,13 @@ import { useWorkspaceStore } from "@/lib/workspace-store"
 import { WorkspaceSwitcher } from "../workspace-switcher"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { LayoutDashboard,FileText,Building2,Truck,BarChart3,Settings } from "lucide-react"
+import { LayoutDashboard,FileText,Building2,Truck,BarChart3,Settings,Users } from "lucide-react"
 
 const navGroups=[
  {title:"Overview",items:[{label:"Dashboard",href:"/business/dashboard",icon:LayoutDashboard}]},
  {title:"Business records",items:[{label:"Sales invoices",href:"/business/invoices",icon:FileText},{label:"GSTIN registrations",href:"/business/gstins",icon:Building2},{label:"E-Way Bill drafts",href:"/business/eway-bills",icon:Truck}]},
  {title:"Insights",items:[{label:"Invoice reports",href:"/business/reports",icon:BarChart3}]},
- {title:"Organization",items:[{label:"Company profile",href:"/business/settings/company",icon:Settings}]},
+ {title:"Organization",items:[{label:"Company profile",href:"/business/settings/company",icon:Settings},{label:"Team access",href:"/business/settings/team",icon:Users}]},
 ]
 export function BusinessSidebar(){
  const pathname=usePathname()
