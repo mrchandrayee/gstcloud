@@ -44,14 +44,18 @@ app.use('*', cors({
 }));
 
 // Health Check
-app.get('/api/health', (c) => {
-  return c.json({
-    status: 'healthy',
-    engine: 'Hono on Cloudflare Edge',
-    app: c.env.APP_NAME || 'IAPFSAI GST Core',
-    environment: c.env.ENVIRONMENT || 'production',
-    timestamp: new Date().toISOString(),
-  });
+app.get('/api/health', async (c) => {
+  try {
+    await c.env.DB.prepare('SELECT 1 AS ok').first();
+    const tables=await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','organizations','memberships','invoices','gst_registrations')").all<{name:string}>();
+    const required=['users','organizations','memberships','invoices','gst_registrations'];
+    const available=new Set((tables.results||[]).map((row)=>row.name));
+    const schemaReady=required.every((name)=>available.has(name));
+    if(!schemaReady)return c.json({status:'degraded',database:'connected',schema:'not_migrated',missingTables:required.filter((name)=>!available.has(name)),engine:'Hono on Cloudflare Edge',app:c.env.APP_NAME||'IAPFSAI GST Core',environment:c.env.ENVIRONMENT||'production',timestamp:new Date().toISOString()},503);
+    return c.json({status:'healthy',database:'connected',schema:'ready',engine:'Hono on Cloudflare Edge',app:c.env.APP_NAME||'IAPFSAI GST Core',environment:c.env.ENVIRONMENT||'production',timestamp:new Date().toISOString()});
+  } catch {
+    return c.json({status:'degraded',database:'unavailable',schema:'unknown',engine:'Hono on Cloudflare Edge',app:c.env.APP_NAME||'IAPFSAI GST Core',environment:c.env.ENVIRONMENT||'production',timestamp:new Date().toISOString()},503);
+  }
 });
 
 // -----------------------------------------------------------------------------
