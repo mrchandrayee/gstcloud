@@ -3,14 +3,10 @@
 import { create } from "zustand"
 import type {
   AuthUser, WorkspaceMembership, WorkspaceContext, WorkspaceType,
-  Organization, Environment, AccountantClient,
+  Organization, Environment,
 } from "@/types/workspace"
 import type { ApiMembership, ApiMeResponse } from "@/lib/api"
 import { apiRequest } from "@/lib/api"
-
-// Empty compatibility exports: demo fixtures were removed. Screens must load real API data.
-export const MOCK_ORGANIZATIONS: Record<string, Organization> = {}
-export const MOCK_CLIENTS: AccountantClient[] = []
 
 interface WorkspaceStore {
   isAuthenticated: boolean
