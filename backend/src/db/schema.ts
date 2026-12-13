@@ -300,3 +300,12 @@ export const organizationInvitations = sqliteTable('organization_invitations', {
   createdBy: text('created_by').notNull().references(() => users.id),
   createdAt: text('created_at').notNull(),
 }, (table) => [uniqueIndex('organization_invitations_token_hash_unique').on(table.tokenHash), index('organization_invitations_org_status_idx').on(table.organizationId, table.status)]);
+
+export const authLoginAttempts = sqliteTable('auth_login_attempts', {
+  email: text('email').notNull(),
+  ipAddress: text('ip_address').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  windowStartedAt: text('window_started_at').notNull(),
+  lockedUntil: text('locked_until'),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [uniqueIndex('auth_login_attempts_email_ip_unique').on(table.email, table.ipAddress)]);
