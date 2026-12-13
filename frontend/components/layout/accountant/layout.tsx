@@ -20,7 +20,7 @@ export function AccountantLayout({ children, breadcrumbs }: AccountantLayoutProp
     if (isHydrated && !isAuthenticated) { router.replace("/auth/login"); return }
     if (isHydrated && isAuthenticated && !canAccess("accountant")) { router.replace("/workspace-select"); return }
     if (isHydrated && isAuthenticated && activeWorkspace?.workspaceType !== "accountant") { router.replace("/workspace-select"); return }
-  }, [isAuthenticated, activeWorkspace, canAccess, router])
+  }, [isAuthenticated, isHydrated, activeWorkspace, canAccess, router])
 
   useEffect(() => {
     if (pathname) setLastVisitedPath(pathname)
