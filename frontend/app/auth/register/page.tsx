@@ -57,6 +57,7 @@ export default function RegisterPage() {
   const [step, setStep] = useState(1)
   const [selectedType, setSelectedType] = useState<AccountType | null>(null)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
   const [form, setForm] = useState({
     fullName: "", email: "", mobile: "", companyName: "",
     state: "", gstin: "", password: "", confirmPassword: "",
@@ -71,9 +72,14 @@ export default function RegisterPage() {
     e.preventDefault()
     if (!selectedType) return
     if (form.password !== form.confirmPassword) {
-      setForm((current) => ({ ...current, confirmPassword: current.confirmPassword }))
+      setError("Passwords do not match.")
       return
     }
+    if (form.password.length < 12) {
+      setError("Password must contain at least 12 characters.")
+      return
+    }
+    setError("")
     setLoading(true)
     try {
       const response = await apiRequest<{ success: true; message: string; emailDelivery: string }>("/api/auth/register", {
@@ -91,7 +97,7 @@ export default function RegisterPage() {
       })
       router.push(`/auth/verify-email?email=${encodeURIComponent(form.email)}&notice=${encodeURIComponent(response.message)}`)
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Unable to create account.")
+      setError(err instanceof Error ? err.message : "Unable to create account.")
     } finally {
       setLoading(false)
     }
@@ -201,6 +207,7 @@ export default function RegisterPage() {
         </div>
 
         <form onSubmit={handleRegister} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 space-y-4">
+          {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
           <div className="grid grid-cols-2 gap-4">
             <Input label="Full Name" required value={form.fullName}
               onChange={(e) => setForm({ ...form, fullName: e.target.value })} placeholder="Priya Sharma" />
