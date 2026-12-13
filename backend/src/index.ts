@@ -781,7 +781,7 @@ app.post('/api/accountant/clients', async (c) => {
     await c.env.DB.prepare("INSERT INTO client_invitations (id,client_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)")
       .bind(newId('cinv'),id,await sha256(token),new Date(Date.now()+7*24*60*60*1000).toISOString(),timestamp).run();
     const base=(c.env.APP_BASE_URL || 'https://gst.iapfsai.com').replace(/\/$/,'');
-    const inviteUrl=`${base}/accountant/invitations/accept?token=${encodeURIComponent(token)}`;
+    const inviteUrl=`${base}/invitations/accept?token=${encodeURIComponent(token)}`;
     const mail=await sendTransactionalEmail(c.env,email,'Accountant client access invitation',safeEmailHtml('Accountant client access invitation',`${auth.fullName} invited your business to connect with their accountant workspace.`,inviteUrl));
     await writeAudit(c.env.DB,{organizationId:body.organizationId,userId:auth.userId,action:'ACCOUNTANT_CLIENT_INVITED',entityType:'accountant_client',entityId:id});
     return c.json({success:true,client:{id,clientName:body.clientName,clientGstin:gstin,clientEmail:email,status:'INVITED'},emailDelivery:mail.sent?'sent':mail.reason==='NOT_CONFIGURED'?'not_configured':'failed',message:mail.sent?'Invitation email sent. Client access is pending acceptance.':'Client record saved, but invitation email was not delivered. Configure email delivery and resend before expecting client access.'},201);
