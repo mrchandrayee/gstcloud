@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS api_credentials (
   name TEXT NOT NULL,
   key_prefix TEXT NOT NULL,
   key_hash TEXT NOT NULL UNIQUE,
-  environment TEXT NOT NULL CHECK (environment IN ('sandbox','production')),
+  environment TEXT NOT NULL CHECK (environment IN ('production')),
   scopes_json TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','REVOKED')),
   created_by TEXT NOT NULL REFERENCES users(id),
