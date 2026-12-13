@@ -539,6 +539,21 @@ app.get('/api/gstins', async (c) => {
   return c.json({success:true,gstins:result.results || []});
 });
 
+
+app.get('/api/gstins/:id', async (c) => {
+  const auth=c.get('auth'), id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT g.* FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE g.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first();
+  if(!row) return c.json({success:false,error:'GSTIN registration not found.'},404);
+  return c.json({success:true,gstin:row});
+});
+
+app.post('/api/gstins/:id/verify', async (c) => {
+  const auth=c.get('auth'), id=c.req.param('id');
+  const row=await c.env.DB.prepare("SELECT g.id,g.organization_id FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE g.id=? AND m.user_id=? AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;organization_id:string}>();
+  if(!row) return c.json({success:false,error:'GSTIN registration not found.'},404);
+  return c.json({success:false,code:'GSTN_PROVIDER_NOT_CONFIGURED',error:'Live GSTIN verification is unavailable because an approved GSTN/GSP provider adapter and credentials have not been configured. The GSTIN remains unverified.'},503);
+});
+
 app.post('/api/gstins', async (c) => {
   try {
     const auth = c.get('auth');
