@@ -848,6 +848,23 @@ app.delete('/api/developer/credentials/:id', async (c) => {
   return c.json({success:true,message:'API credential revoked.'});
 });
 
+
+app.get('/api/developer/logs', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId');
+  const rows=await c.env.DB.prepare("SELECT l.* FROM api_request_logs l JOIN memberships m ON m.organization_id=l.organization_id WHERE m.user_id=? AND m.workspace_type='developer' AND m.status='ACTIVE' AND (? IS NULL OR l.organization_id=?) ORDER BY l.created_at DESC LIMIT 500")
+    .bind(auth.userId,organizationId || null,organizationId || null).all();
+  return c.json({success:true,logs:rows.results || []});
+});
+
+app.get('/api/developer/analytics', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId');
+  const membership=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='developer' AND status='ACTIVE'").bind(auth.userId,organizationId || '').first();
+  if(!membership)return c.json({success:false,error:'Developer workspace access required.'},403);
+  const summary=await c.env.DB.prepare("SELECT COUNT(*) AS total_requests,SUM(CASE WHEN status_code>=400 THEN 1 ELSE 0 END) AS failed_requests,COUNT(DISTINCT credential_id) AS active_keys FROM api_request_logs WHERE organization_id=?").bind(organizationId).first();
+  const daily=await c.env.DB.prepare("SELECT substr(created_at,1,10) AS day,COUNT(*) AS requests,SUM(CASE WHEN status_code>=400 THEN 1 ELSE 0 END) AS errors FROM api_request_logs WHERE organization_id=? AND created_at>=? GROUP BY substr(created_at,1,10) ORDER BY day").bind(organizationId,new Date(Date.now()-30*24*60*60*1000).toISOString()).all();
+  return c.json({success:true,summary:summary || {total_requests:0,failed_requests:0,active_keys:0},daily:daily.results || []});
+});
+
 app.get('/v1/health', (c) => c.json({success:true,status:'available',version:'v1'}));
 
 app.get('/v1/gstins', async (c) => {
