@@ -741,6 +741,21 @@ app.post('/api/eway-bills/:id/cancel', async (c) => {
 
 app.use('/api/accountant/*', requireAuth);
 
+
+app.get('/api/accountant/overview', async (c) => {
+  const auth=c.get('auth'),organizationId=c.req.query('organizationId');
+  const access=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='accountant' AND status='ACTIVE'").bind(auth.userId,organizationId || '').first();
+  if(!access)return c.json({success:false,error:'Accountant workspace access required.'},403);
+  const [active,pending,revoked,invoices,clients]=await Promise.all([
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM accountant_clients WHERE accountant_organization_id=? AND status='ACTIVE'").bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM accountant_clients WHERE accountant_organization_id=? AND status='INVITED'").bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM accountant_clients WHERE accountant_organization_id=? AND status='REVOKED'").bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS total FROM invoices i JOIN accountant_clients ac ON ac.client_organization_id=i.organization_id WHERE ac.accountant_organization_id=? AND ac.status='ACTIVE'").bind(organizationId).first<{total:number}>(),
+    c.env.DB.prepare("SELECT id,client_name,client_gstin,client_email,status,client_organization_id,created_at FROM accountant_clients WHERE accountant_organization_id=? ORDER BY created_at DESC LIMIT 8").bind(organizationId).all(),
+  ]);
+  return c.json({success:true,metrics:{activeClients:active?.total||0,pendingInvitations:pending?.total||0,revokedClients:revoked?.total||0,accessibleInvoices:invoices?.total||0},recentClients:clients.results||[]});
+});
+
 app.get('/api/accountant/clients', async (c) => {
   const auth=c.get('auth'), organizationId=c.req.query('organizationId');
   const rows=await c.env.DB.prepare(
