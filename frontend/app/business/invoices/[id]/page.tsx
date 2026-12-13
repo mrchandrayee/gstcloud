@@ -1,274 +1,61 @@
 "use client"
-import { useParams, useRouter } from "next/navigation"
+
+import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
+import { useParams, useRouter } from "next/navigation"
 import { BusinessLayout } from "@/components/layout/business/layout"
 import { PageHeader } from "@/components/business/page-header"
-import { InvoiceStatusBadge } from "@/components/business/invoice-status-badge"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Alert } from "@/components/feedback/alert"
-import { Modal } from "@/components/ui/modal"
-import { Select } from "@/components/ui/select"
-import { Input } from "@/components/ui/input"
-import { useToast } from "@/components/ui/toast"
-import { MOCK_INVOICES } from "@/lib/mock/business"
+import { apiRequest } from "@/lib/api"
 import { formatCurrency } from "@/lib/utils"
-import { simulateIRNGeneration } from "@/lib/mock/business"
-import { useState } from "react"
-import {
-  Download, Printer, XCircle, Copy, CheckCircle,
-  ArrowLeft, Zap, QrCode,
-} from "lucide-react"
+import { ArrowLeft, FileText, RefreshCw, Trash2 } from "lucide-react"
 
-export default function InvoiceDetailPage() {
-  const { id } = useParams<{ id: string }>()
-  const router = useRouter()
-  const { success, error: toastError } = useToast()
-  const invoice = MOCK_INVOICES.find((i) => i.id === id)
+type InvoiceItem={id:string;line_number:number;description:string;hsn_sac:string;quantity:number;unit:string;unit_price:number;discount_percent:number;taxable_value:number;gst_rate:number;cgst:number;sgst:number;igst:number;cess:number;line_total:number}
+type Invoice={id:string;invoice_number:string;document_type:string;invoice_date:string;place_of_supply:string;buyer_gstin:string|null;buyer_name:string;buyer_address:string|null;buyer_state_code:string|null;status:string;taxable_value:number;cgst:number;sgst:number;igst:number;cess:number;grand_total:number;notes:string|null;items:InvoiceItem[]}
 
-  const [generating, setGenerating] = useState(false)
-  const [liveIrn, setLiveIrn] = useState<{ irn: string; ackNo: string; ackDate: string } | null>(null)
-  const [cancelModal, setCancelModal] = useState(false)
-  const [cancelReason, setCancelReason] = useState("1")
-  const [cancelLoading, setCancelLoading] = useState(false)
-  const [copied, setCopied] = useState(false)
-
-  if (!invoice) {
-    return (
-      <BusinessLayout>
-        <div className="text-center py-16">
-          <p className="text-gray-500">Invoice not found.</p>
-          <Button variant="outline" size="sm" className="mt-4" onClick={() => router.back()}>Go Back</Button>
-        </div>
-      </BusinessLayout>
-    )
+export default function InvoiceDetailPage(){
+  const params=useParams<{id:string}>()
+  const router=useRouter()
+  const id=params.id
+  const [invoice,setInvoice]=useState<Invoice|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState("")
+  const [actionLoading,setActionLoading]=useState(false)
+  const load=useCallback(async()=>{
+    setLoading(true);setError("")
+    try{const result=await apiRequest<{success:true;invoice:Invoice}>(`/api/invoices/${id}`);setInvoice(result.invoice)}
+    catch(err){setError(err instanceof Error?err.message:"Unable to load invoice.")}
+    finally{setLoading(false)}
+  },[id])
+  useEffect(()=>{void load()},[load])
+  const issue=async()=>{
+    setActionLoading(true);setError("")
+    try{await apiRequest(`/api/invoices/${id}/issue`,{method:"POST"});await load()}
+    catch(err){setError(err instanceof Error?err.message:"Unable to issue invoice.")}
+    finally{setActionLoading(false)}
   }
-
-  const irn = liveIrn?.irn ?? invoice.irn
-  const ackNo = liveIrn?.ackNo ?? invoice.ackNo
-  const ackDate = liveIrn?.ackDate ?? invoice.ackDate
-
-  const copyIrn = () => {
-    if (!irn) return
-    navigator.clipboard.writeText(irn)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  const remove=async()=>{
+    if(!window.confirm("Delete this draft invoice permanently?"))return
+    setActionLoading(true);setError("")
+    try{await apiRequest(`/api/invoices/${id}`,{method:"DELETE"});router.push("/business/invoices")}
+    catch(err){setError(err instanceof Error?err.message:"Unable to delete invoice.")}
+    finally{setActionLoading(false)}
   }
-
-  const handleGenerateIrn = async () => {
-    setGenerating(true)
-    const res = await simulateIRNGeneration(invoice.id)
-    setGenerating(false)
-    if (res.success && res.irn && res.ackNo && res.ackDate) {
-      setLiveIrn({ irn: res.irn, ackNo: res.ackNo, ackDate: res.ackDate })
-      success("IRN Generated", "Invoice has been registered successfully.")
-    } else {
-      toastError("Generation Failed", res.error ?? "Please try again.")
-    }
-  }
-
-  const handleCancel = async () => {
-    setCancelLoading(true)
-    await new Promise((r) => setTimeout(r, 1200))
-    setCancelLoading(false)
-    setCancelModal(false)
-    success("IRN Cancelled", `${invoice.invoiceNumber} has been cancelled.`)
-  }
-
-  const hasIrn = !!irn || invoice.status === "irn_generated"
-
-  return (
-    <BusinessLayout breadcrumbs={[
-      { label: "Dashboard", href: "/business/dashboard" },
-      { label: "Sales Invoices", href: "/business/invoices" },
-      { label: invoice.invoiceNumber },
-    ]}>
-      <PageHeader
-        title={invoice.invoiceNumber}
-        subtitle={`Created ${invoice.createdAt.slice(0, 10)} by ${invoice.createdBy}`}
-        actions={
-          <div className="flex items-center gap-2">
-            <InvoiceStatusBadge status={invoice.status} />
-            <Button variant="outline" size="sm"><Printer className="w-4 h-4" />Print</Button>
-            <Button variant="outline" size="sm"><Download className="w-4 h-4" />PDF</Button>
-            {invoice.status === "draft" && (
-              <Button size="sm" onClick={handleGenerateIrn} loading={generating}>
-                <Zap className="w-4 h-4" />
-                Generate IRN
-              </Button>
-            )}
-            {(invoice.status === "irn_generated" || liveIrn) && (
-              <Button variant="danger" size="sm" onClick={() => setCancelModal(true)}>
-                <XCircle className="w-4 h-4" />
-                Cancel IRN
-              </Button>
-            )}
-          </div>
-        }
-      />
-
-      {invoice.environment === "sandbox" && (
-        <Alert variant="info" className="mb-5">
-          This invoice was generated in the <strong>Sandbox</strong> environment. It is not a real GST transaction.
-        </Alert>
-      )}
-
-      {/* IRN Banner */}
-      {hasIrn && (
-        <div className="bg-green-50 border border-green-200 rounded-xl p-5 mb-6">
-          <div className="flex items-start gap-3">
-            <CheckCircle className="w-5 h-5 text-green-600 shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-2">
-                <p className="font-semibold text-green-900">IRN Generated</p>
-                <Badge variant="success">Registered</Badge>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                <div>
-                  <p className="text-green-700/70 text-xs mb-1">IRN (64-character hash)</p>
-                  <div className="flex items-center gap-2">
-                    <code className="text-xs font-mono text-green-800 break-all">{irn?.slice(0, 32)}…</code>
-                    <button onClick={copyIrn} className="shrink-0 p-1 hover:bg-green-100 rounded">
-                      {copied ? <CheckCircle className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5 text-green-600" />}
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-green-700/70 text-xs mb-1">Ack. No.</p>
-                    <p className="text-xs font-mono text-green-800">{ackNo}</p>
-                  </div>
-                  <div>
-                    <p className="text-green-700/70 text-xs mb-1">Ack. Date</p>
-                    <p className="text-xs text-green-800">{ackDate?.slice(0, 10)}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-            {/* QR placeholder */}
-            <div className="w-16 h-16 bg-white border border-green-200 rounded-lg flex items-center justify-center shrink-0">
-              <QrCode className="w-8 h-8 text-green-400" />
-            </div>
-          </div>
+  return(
+    <BusinessLayout breadcrumbs={[{label:"Dashboard",href:"/business/dashboard"},{label:"Invoices",href:"/business/invoices"},{label:"Invoice details"}]}>
+      <PageHeader title={invoice?.invoice_number||"Invoice details"} subtitle="Persisted invoice record and line-level tax calculation." actions={<Link href="/business/invoices"><Button size="sm" variant="outline"><ArrowLeft className="mr-2 h-4 w-4"/>Back to invoices</Button></Link>}/>
+      {error&&<Alert variant="error" className="mb-4">{error}</Alert>}
+      {loading?<div className="rounded-xl border bg-white p-10 text-center text-sm text-gray-500">Loading invoice…</div>:!invoice?<div className="rounded-xl border bg-white p-10 text-center"><FileText className="mx-auto h-8 w-8 text-gray-300"/><p className="mt-3 font-semibold">Invoice not found</p></div>:<>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4"><div><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold">{invoice.status}</span><p className="mt-2 text-sm text-gray-500">{invoice.document_type} · {invoice.invoice_date} · Place of supply {invoice.place_of_supply}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>void load()}><RefreshCw className="mr-2 h-4 w-4"/>Refresh</Button>{invoice.status==="DRAFT"&&<><Button size="sm" variant="danger" onClick={remove} loading={actionLoading}><Trash2 className="mr-2 h-4 w-4"/>Delete draft</Button><Button size="sm" onClick={issue} loading={actionLoading}>Issue invoice</Button></>}</div></div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <section className="rounded-xl border border-gray-200 bg-white p-5"><h2 className="mb-3 font-semibold">Buyer details</h2><p className="font-medium">{invoice.buyer_name}</p><p className="mt-1 text-sm text-gray-500">{invoice.buyer_gstin||"Unregistered buyer"}</p><p className="text-sm text-gray-500">{invoice.buyer_address||"No address recorded"}</p></section>
+          <section className="rounded-xl border border-gray-200 bg-white p-5"><h2 className="mb-3 font-semibold">Tax summary</h2>{[["Taxable value",invoice.taxable_value],["CGST",invoice.cgst],["SGST",invoice.sgst],["IGST",invoice.igst],["Cess",invoice.cess],["Grand total",invoice.grand_total]].map(([label,value])=><div key={String(label)} className="flex justify-between border-b border-gray-100 py-2 text-sm last:border-0"><span className="text-gray-500">{label}</span><strong>{formatCurrency(Number(value))}</strong></div>)}</section>
         </div>
-      )}
-
-      {/* Invoice body */}
-      <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
-        {/* Supplier / Buyer header */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-gray-100 p-6 bg-gray-50">
-          <div className="pb-5 sm:pb-0 sm:pr-6">
-            <p className="text-xs text-gray-400 uppercase font-semibold mb-2">Supplier</p>
-            <p className="font-bold text-gray-900">{invoice.fromName}</p>
-            <p className="text-sm font-mono text-gray-500">{invoice.fromGstin}</p>
-          </div>
-          <div className="pt-5 sm:pt-0 sm:pl-6">
-            <p className="text-xs text-gray-400 uppercase font-semibold mb-2">Buyer</p>
-            <p className="font-bold text-gray-900">{invoice.buyer.legalName}</p>
-            {invoice.buyer.gstin && <p className="text-sm font-mono text-gray-500">{invoice.buyer.gstin}</p>}
-            <p className="text-sm text-gray-500">{invoice.buyer.city}, {invoice.buyer.state}</p>
-          </div>
-        </div>
-
-        {/* Invoice meta */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 px-6 py-4 border-t border-gray-100">
-          {[
-            { label: "Invoice Number", value: invoice.invoiceNumber },
-            { label: "Invoice Date", value: invoice.invoiceDate },
-            { label: "Document Type", value: { INV: "Tax Invoice", CRN: "Credit Note", DBN: "Debit Note", BIL: "Bill of Supply" }[invoice.documentType] ?? invoice.documentType },
-            { label: "Place of Supply", value: invoice.placeOfSupply },
-          ].map((m) => (
-            <div key={m.label}>
-              <p className="text-xs text-gray-400">{m.label}</p>
-              <p className="text-sm font-medium text-gray-900 mt-0.5">{m.value}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Items table */}
-        <div className="overflow-x-auto border-t border-gray-100">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 border-b border-gray-100">
-              <tr>
-                {["#", "Description", "HSN/SAC", "Qty", "Rate", "Taxable", "GST", "Total"].map((h) => (
-                  <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {invoice.items.map((item, idx) => (
-                <tr key={item.id}>
-                  <td className="px-4 py-3.5 text-gray-400">{idx + 1}</td>
-                  <td className="px-4 py-3.5">
-                    <p className="font-medium text-gray-900">{item.description}</p>
-                  </td>
-                  <td className="px-4 py-3.5 font-mono text-gray-500 text-xs">{item.hsnSac}</td>
-                  <td className="px-4 py-3.5">{item.quantity} {item.unit}</td>
-                  <td className="px-4 py-3.5">{formatCurrency(item.unitPrice)}</td>
-                  <td className="px-4 py-3.5 font-medium">{formatCurrency(item.taxableAmount)}</td>
-                  <td className="px-4 py-3.5 text-gray-600 text-xs">
-                    {item.cgst > 0 ? `CGST ${formatCurrency(item.cgst)} + SGST ${formatCurrency(item.sgst)}`
-                      : `IGST ${formatCurrency(item.igst)}`}
-                  </td>
-                  <td className="px-4 py-3.5 font-semibold">{formatCurrency(item.total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Totals */}
-        <div className="px-6 py-5 border-t border-gray-100">
-          <div className="max-w-xs ml-auto space-y-2 text-sm">
-            <div className="flex justify-between text-gray-600"><span>Taxable Amount</span><span>{formatCurrency(invoice.taxableAmount)}</span></div>
-            {invoice.totalCgst > 0 && (
-              <>
-                <div className="flex justify-between text-gray-600"><span>CGST</span><span>{formatCurrency(invoice.totalCgst)}</span></div>
-                <div className="flex justify-between text-gray-600"><span>SGST</span><span>{formatCurrency(invoice.totalSgst)}</span></div>
-              </>
-            )}
-            {invoice.totalIgst > 0 && (
-              <div className="flex justify-between text-gray-600"><span>IGST</span><span>{formatCurrency(invoice.totalIgst)}</span></div>
-            )}
-            <div className="flex justify-between font-bold text-base text-gray-900 pt-2 border-t border-gray-200 mt-2">
-              <span>Grand Total</span><span>{formatCurrency(invoice.grandTotal)}</span>
-            </div>
-          </div>
-        </div>
-
-        {invoice.status === "cancelled" && (
-          <div className="px-6 py-4 bg-red-50 border-t border-red-200">
-            <p className="text-sm text-red-700"><strong>Cancelled:</strong> {invoice.cancelReason}</p>
-            {invoice.cancelledAt && <p className="text-xs text-red-500 mt-1">on {invoice.cancelledAt.slice(0, 10)}</p>}
-          </div>
-        )}
-      </div>
-
-      {/* Cancel modal */}
-      <Modal
-        open={cancelModal}
-        onClose={() => setCancelModal(false)}
-        title="Cancel IRN"
-        size="sm"
-        footer={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setCancelModal(false)}>Go Back</Button>
-            <Button variant="danger" size="sm" onClick={handleCancel} loading={cancelLoading}>Confirm Cancellation</Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <Alert variant="error">IRN cancellation is permanent and only allowed within 24 hours of generation.</Alert>
-          <Select label="Reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)}
-            options={[
-              { value: "1", label: "Duplicate" },
-              { value: "2", label: "Data Entry Error" },
-              { value: "3", label: "Order Cancelled" },
-              { value: "4", label: "Others" },
-            ]} />
-          <Input label="Remarks (optional)" placeholder="Additional details…" />
-        </div>
-      </Modal>
+        <section className="mt-4 overflow-hidden rounded-xl border border-gray-200 bg-white"><div className="border-b p-4 font-semibold">Invoice items</div><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-gray-50 text-left text-xs uppercase text-gray-500"><tr>{["Description","HSN/SAC","Qty","Rate","Taxable","GST","CGST","SGST","IGST","Total"].map((h)=><th key={h} className="px-3 py-3">{h}</th>)}</tr></thead><tbody className="divide-y">{invoice.items.map((item)=><tr key={item.id}><td className="px-3 py-3">{item.description}</td><td className="px-3 py-3">{item.hsn_sac}</td><td className="px-3 py-3">{item.quantity} {item.unit}</td><td className="px-3 py-3">{formatCurrency(item.unit_price)}</td><td className="px-3 py-3">{formatCurrency(item.taxable_value)}</td><td className="px-3 py-3">{item.gst_rate}%</td><td className="px-3 py-3">{formatCurrency(item.cgst)}</td><td className="px-3 py-3">{formatCurrency(item.sgst)}</td><td className="px-3 py-3">{formatCurrency(item.igst)}</td><td className="px-3 py-3 font-semibold">{formatCurrency(item.line_total)}</td></tr>)}</tbody></table></div></section>
+        <Alert variant="warning" className="mt-4">No IRN or signed QR code is present. The e-invoice gateway is not connected. Issuing this record in IAPFSAI does not submit it to GSTN.</Alert>
+        {invoice.notes&&<section className="mt-4 rounded-xl border bg-white p-5"><h2 className="font-semibold">Notes</h2><p className="mt-2 whitespace-pre-wrap text-sm text-gray-600">{invoice.notes}</p></section>}
+      </>}
     </BusinessLayout>
   )
 }
