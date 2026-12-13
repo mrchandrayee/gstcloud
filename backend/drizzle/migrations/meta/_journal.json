@@ -50,6 +50,13 @@
       "when": 1797120000005,
       "tag": "0006_organization_invitations",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797120000006,
+      "tag": "0007_auth_login_attempts",
+      "breakpoints": true
     }
   ]
 }
