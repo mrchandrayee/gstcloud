@@ -32,10 +32,6 @@ type InvoiceRow = {
 const statusLabels: Record<string, string> = {
   DRAFT: "Draft",
   ISSUED: "Issued",
-  IRN_PENDING: "IRN pending",
-  IRN_GENERATED: "IRN generated",
-  IRN_FAILED: "IRN failed",
-  CANCELLED: "Cancelled",
 }
 
 export default function BusinessInvoicesPage() {
