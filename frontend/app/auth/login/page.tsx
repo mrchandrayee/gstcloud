@@ -2,7 +2,8 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { useWorkspaceStore, MOCK_USER } from "@/lib/workspace-store"
+import { useWorkspaceStore } from "@/lib/workspace-store"
+import { apiRequest, type ApiMeResponse } from "@/lib/api"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { PasswordInput } from "@/components/forms/password-input"
@@ -11,10 +12,10 @@ import { Eye, EyeOff, Zap, Shield, ArrowRight } from "lucide-react"
 
 export default function LoginPage() {
   const router = useRouter()
-  const { login, isAuthenticated, hasMultipleWorkspaces } = useWorkspaceStore()
+  const { login } = useWorkspaceStore()
 
-  const [email, setEmail] = useState("chandrayee@acmetech.com")
-  const [password, setPassword] = useState("password123")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
 
@@ -22,26 +23,35 @@ export default function LoginPage() {
     e.preventDefault()
     setError("")
     setLoading(true)
-
-    // Simulate network delay
-    await new Promise((r) => setTimeout(r, 800))
-
-    // Mock auth — accept any credential that matches the demo email
-    if (email === "chandrayee@acmetech.com" || email.length > 3) {
-      login(MOCK_USER)
-      const memberships = MOCK_USER.workspaceMemberships.filter((m) => m.isActive)
-      if (memberships.length > 1) {
-        router.push("/workspace-select")
-      } else if (memberships.length === 1) {
-        const ws = memberships[0].workspaceType
-        router.push(`/${ws}/dashboard`)
-      } else {
-        router.push("/workspace-select")
-      }
-    } else {
-      setError("Incorrect email or password. Please try again.")
+    try {
+      await apiRequest<{ success: true }>("/api/auth/login", { method: "POST", body: { email, password } })
+      const session = await apiRequest<ApiMeResponse>("/api/me")
+      login({
+        id: session.user.id,
+        name: session.user.full_name,
+        email: session.user.email,
+        mobile: session.user.mobile,
+        createdAt: session.user.created_at,
+        workspaceMemberships: session.memberships.map((membership) => ({
+          id: membership.membership_id,
+          workspaceType: membership.workspace_type,
+          organizationId: membership.organization_id,
+          organizationName: membership.organization_name,
+          role: membership.role,
+          plan: membership.plan,
+          isActive: true,
+          joinedAt: membership.created_at,
+        })),
+      })
+      const memberships = session.memberships
+      if (memberships.length > 1) router.push("/workspace-select")
+      else if (memberships.length === 1) router.push(`/${memberships[0].workspace_type}/dashboard`)
+      else setError("Your account has no active workspace. Contact your organization administrator.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to sign in.")
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   return (
@@ -129,18 +139,13 @@ export default function LoginPage() {
 
           {error && <Alert variant="error" className="mb-4">{error}</Alert>}
 
-          {/* Demo hint */}
-          <Alert variant="info" className="mb-5">
-            <span className="font-medium">Demo mode.</span> Click Sign In with the pre-filled credentials to explore all 3 workspaces.
-          </Alert>
-
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
               label="Email address"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@company.com"
+              placeholder="you@company.com" autoComplete="email"
               required
             />
 
@@ -148,7 +153,7 @@ export default function LoginPage() {
               label="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
+              placeholder="Enter your password"
               required
             />
 
