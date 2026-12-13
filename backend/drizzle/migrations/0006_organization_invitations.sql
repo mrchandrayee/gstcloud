@@ -13,3 +13,4 @@ CREATE TABLE IF NOT EXISTS organization_invitations (
 );
 CREATE INDEX IF NOT EXISTS idx_org_invitations_org_status ON organization_invitations(organization_id,status);
 CREATE INDEX IF NOT EXISTS idx_org_invitations_token ON organization_invitations(token_hash,expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_invitation_pending_unique ON organization_invitations(organization_id,email) WHERE status='INVITED';
