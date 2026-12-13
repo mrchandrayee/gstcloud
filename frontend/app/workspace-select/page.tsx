@@ -29,13 +29,13 @@ const defaultPaths: Record<WorkspaceType, string> = {
 
 export default function WorkspaceSelectPage() {
   const router = useRouter()
-  const { isAuthenticated, user, getMemberships, switchWorkspace, logout } = useWorkspaceStore()
+  const { isAuthenticated, isHydrated, user, getMemberships, switchWorkspace, logout } = useWorkspaceStore()
 
   useEffect(() => {
-    if (!isAuthenticated) router.replace("/auth/login")
-  }, [isAuthenticated, router])
+    if (isHydrated && !isAuthenticated) router.replace("/auth/login")
+  }, [isAuthenticated, isHydrated, router])
 
-  if (!isAuthenticated || !user) return null
+  if (!isHydrated || !isAuthenticated || !user) return null
 
   const memberships = getMemberships()
 
