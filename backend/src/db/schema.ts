@@ -286,3 +286,17 @@ export const returnDrafts = sqliteTable('return_drafts', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 }, (table) => [uniqueIndex('return_drafts_org_gstin_type_period_unique').on(table.organizationId, table.gstRegistrationId, table.returnType, table.returnPeriod), index('return_drafts_org_period_idx').on(table.organizationId, table.returnPeriod)]);
+
+export const organizationInvitations = sqliteTable('organization_invitations', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id').notNull().references(() => organizations.id),
+  email: text('email').notNull(),
+  role: text('role').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  status: text('status').notNull().default('INVITED'),
+  expiresAt: text('expires_at').notNull(),
+  acceptedAt: text('accepted_at'),
+  acceptedByUserId: text('accepted_by_user_id').references(() => users.id),
+  createdBy: text('created_by').notNull().references(() => users.id),
+  createdAt: text('created_at').notNull(),
+}, (table) => [uniqueIndex('organization_invitations_token_hash_unique').on(table.tokenHash), index('organization_invitations_org_status_idx').on(table.organizationId, table.status)]);
