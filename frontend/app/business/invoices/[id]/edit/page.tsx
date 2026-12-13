@@ -11,9 +11,10 @@ import { Alert } from "@/components/feedback/alert"
 import { apiRequest } from "@/lib/api"
 import { useWorkspaceStore } from "@/lib/workspace-store"
 import { Plus,Trash2,Save,ArrowLeft } from "lucide-react"
+import { GST_STATES,GST_RATES } from "@/lib/gst-reference"
 
-const states=[{value:"01",label:"Jammu and Kashmir"},{value:"02",label:"Himachal Pradesh"},{value:"03",label:"Punjab"},{value:"04",label:"Chandigarh"},{value:"05",label:"Uttarakhand"},{value:"06",label:"Haryana"},{value:"07",label:"Delhi"},{value:"08",label:"Rajasthan"},{value:"09",label:"Uttar Pradesh"},{value:"10",label:"Bihar"},{value:"11",label:"Sikkim"},{value:"12",label:"Arunachal Pradesh"},{value:"13",label:"Nagaland"},{value:"14",label:"Manipur"},{value:"15",label:"Mizoram"},{value:"16",label:"Tripura"},{value:"17",label:"Meghalaya"},{value:"18",label:"Assam"},{value:"19",label:"West Bengal"},{value:"20",label:"Jharkhand"},{value:"21",label:"Odisha"},{value:"22",label:"Chhattisgarh"},{value:"23",label:"Madhya Pradesh"},{value:"24",label:"Gujarat"},{value:"26",label:"Dadra and Nagar Haveli and Daman and Diu"},{value:"27",label:"Maharashtra"},{value:"29",label:"Karnataka"},{value:"30",label:"Goa"},{value:"31",label:"Lakshadweep"},{value:"32",label:"Kerala"},{value:"33",label:"Tamil Nadu"},{value:"34",label:"Puducherry"},{value:"35",label:"Andaman and Nicobar Islands"},{value:"36",label:"Telangana"},{value:"37",label:"Andhra Pradesh"},{value:"38",label:"Ladakh"}]
-const rates=[0,0.1,0.25,1.5,3,5,6,12,18,28].map(rate=>({value:String(rate),label:`${rate}%`}))
+const states=GST_STATES
+const rates=GST_RATES
 type Item={description:string;hsnSac:string;quantity:string;unit:string;unitPrice:string;discountPercent:string;gstRate:string;cess:string}
 type Invoice={id:string;organization_id:string;gst_registration_id:string;invoice_number:string;invoice_date:string;place_of_supply:string;buyer_gstin:string|null;buyer_name:string;buyer_address:string|null;buyer_state_code:string|null;reverse_charge:number;notes:string|null;status:string;items:Array<{description:string;hsn_sac:string;quantity:number;unit:string;unit_price:number;discount_percent:number;gst_rate:number;cess:number}>}
 const blankItem=():Item=>({description:"",hsnSac:"",quantity:"1",unit:"NOS",unitPrice:"0",discountPercent:"0",gstRate:"18",cess:"0"})
