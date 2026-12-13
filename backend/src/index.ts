@@ -395,7 +395,7 @@ app.patch('/api/organizations/:id', async (c) => {
   if(!member)return c.json({success:false,error:'Organization access required.'},403);
   if(!['owner','admin','principal','super_admin'].includes(member.role))return c.json({success:false,error:'You do not have permission to edit organization details.'},403);
   const name=String(body.name||'').trim(),legalName=String(body.legalName||'').trim(),stateCode=String(body.stateCode||'');
-  if(name.length<2||name.length>150||legalName.length<2||legalName.length>200||!/^\d{2}$/.test(stateCode))return c.json({success:false,error:'Enter a valid organization name, legal name and state code.'},400);
+  if(name.length<2||name.length>150||legalName.length<2||legalName.length>200||!gstStateCodes.has(stateCode))return c.json({success:false,error:'Enter a valid organization name, legal name and state code.'},400);
   const timestamp=nowIso();
   await c.env.DB.prepare('UPDATE organizations SET name=?,legal_name=?,state_code=?,updated_at=? WHERE id=?').bind(name,legalName,stateCode,timestamp,id).run();
   await writeAudit(c.env.DB,{organizationId:id,userId:auth.userId,action:'ORGANIZATION_PROFILE_UPDATED',entityType:'organization',entityId:id});
@@ -433,7 +433,7 @@ app.post('/api/gstins', async (c) => {
     const gstin = String(body.gstin || '').trim().toUpperCase();
     const legalName = String(body.legalName || '').trim();
     const stateCode = String(body.stateCode || '');
-    if (!body.organizationId || !gstinPattern.test(gstin) || gstin.slice(0,2)!==stateCode || legalName.length<2 || !/^\d{2}$/.test(stateCode)) {
+    if (!body.organizationId || !gstinPattern.test(gstin) || gstin.slice(0,2)!==stateCode || legalName.length<2 || !gstStateCodes.has(stateCode)) {
       return c.json({success:false,error:'Provide a valid GSTIN, matching state code and legal name.'},400);
     }
     const membership = await c.env.DB.prepare("SELECT role,workspace_type FROM memberships WHERE user_id=? AND organization_id=? AND status='ACTIVE'").bind(auth.userId,body.organizationId).first<{role:string;workspace_type:string}>();
