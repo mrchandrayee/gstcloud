@@ -43,6 +43,13 @@
       "when": 1797120000004,
       "tag": "0005_return_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797120000005,
+      "tag": "0006_organization_invitations",
+      "breakpoints": true
     }
   ]
 }
