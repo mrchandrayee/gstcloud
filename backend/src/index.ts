@@ -649,8 +649,8 @@ app.post('/api/accountant/clients', async (c) => {
     if(!body.organizationId || String(body.clientName || '').trim().length<2 || !gstinPattern.test(gstin) || !emailPattern.test(email) || !gstStateCodes.has(body.clientStateCode || '') || gstin.slice(0,2)!==body.clientStateCode) {
       return c.json({success:false,error:'Provide a valid client name, GSTIN, email and matching state code.'},400);
     }
-    const owner=await c.env.DB.prepare("SELECT id FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='accountant' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first();
-    if(!owner)return c.json({success:false,error:'An active accountant workspace membership is required.'},403);
+    const owner=await c.env.DB.prepare("SELECT role FROM memberships WHERE user_id=? AND organization_id=? AND workspace_type='accountant' AND status='ACTIVE'").bind(auth.userId,body.organizationId).first<{role:string}>();
+    if(!owner || !['owner','principal'].includes(owner.role))return c.json({success:false,error:'Accountant owner or principal permission is required to invite clients.'},403);
     const id=newId('acl'),timestamp=nowIso();
     await c.env.DB.prepare("INSERT INTO accountant_clients (id,accountant_organization_id,client_name,client_gstin,client_email,client_mobile,client_state_code,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .bind(id,body.organizationId,String(body.clientName).trim(),gstin,email,body.clientMobile || null,body.clientStateCode,'INVITED',timestamp,timestamp).run();
@@ -668,14 +668,30 @@ app.post('/api/accountant/clients', async (c) => {
   }
 });
 
+
+app.post('/api/accountant/clients/:id/resend-invitation', async (c) => {
+  const auth=c.get('auth'),id=c.req.param('id');
+  const client=await c.env.DB.prepare("SELECT ac.id,ac.accountant_organization_id,ac.client_email,ac.client_name,m.role FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE' LIMIT 1").bind(id,auth.userId).first<{id:string;accountant_organization_id:string;client_email:string;client_name:string;role:string}>();
+  if(!client || !['owner','principal'].includes(client.role))return c.json({success:false,error:'Accountant owner or principal permission is required.'},403);
+  const status=await c.env.DB.prepare("SELECT status FROM accountant_clients WHERE id=?").bind(id).first<{status:string}>();
+  if(status?.status!=='INVITED')return c.json({success:false,error:'Only pending client invitations can be resent.'},409);
+  const token=createOpaqueToken(),timestamp=nowIso(),expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
+  await c.env.DB.prepare("INSERT INTO client_invitations (id,client_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)").bind(newId('cinv'),id,await sha256(token),expiresAt,timestamp).run();
+  const base=(c.env.APP_BASE_URL||'https://gst.iapfsai.com').replace(/\/$/,'');
+  const url=`${base}/invitations/accept?token=${encodeURIComponent(token)}`;
+  const mail=await sendTransactionalEmail(c.env,client.client_email,'Accountant client access invitation',safeEmailHtml('Accountant client access invitation',`Please accept the accountant access invitation for ${client.client_name}.`,url));
+  return c.json({success:true,emailDelivery:mail.sent?'sent':mail.reason==='NOT_CONFIGURED'?'not_configured':'failed',message:mail.sent?'A fresh invitation link was emailed.':'The link could not be delivered. Configure the email provider and try again.'});
+});
+
 app.post('/api/accountant/clients/invitations/accept', async (c) => {
   const auth=c.get('auth');
   const body=await c.req.json<{token:string}>();
   if(!body.token)return c.json({success:false,error:'Invitation token is required.'},400);
   const invite=await c.env.DB.prepare(
-    "SELECT ci.id AS invitation_id,ac.id AS client_id,ac.client_gstin,ac.status FROM client_invitations ci JOIN accountant_clients ac ON ac.id=ci.client_id WHERE ci.token_hash=? AND ci.accepted_at IS NULL AND ci.expires_at>? LIMIT 1"
-  ).bind(await sha256(body.token),nowIso()).first<{invitation_id:string;client_id:string;client_gstin:string;status:string}>();
+    "SELECT ci.id AS invitation_id,ac.id AS client_id,ac.client_gstin,ac.client_email,ac.status FROM client_invitations ci JOIN accountant_clients ac ON ac.id=ci.client_id WHERE ci.token_hash=? AND ci.accepted_at IS NULL AND ci.expires_at>? LIMIT 1"
+  ).bind(await sha256(body.token),nowIso()).first<{invitation_id:string;client_id:string;client_gstin:string;client_email:string;status:string}>();
   if(!invite)return c.json({success:false,error:'Invitation is invalid, expired or already accepted.'},400);
+  if(invite.client_email.toLowerCase()!==auth.email.toLowerCase())return c.json({success:false,error:'Sign in using the exact email address to which the client invitation was sent.'},403);
   const business=await c.env.DB.prepare(
     "SELECT g.organization_id FROM gst_registrations g JOIN memberships m ON m.organization_id=g.organization_id WHERE g.gstin=? AND m.user_id=? AND m.workspace_type='business' AND m.status='ACTIVE' LIMIT 1"
   ).bind(invite.client_gstin,auth.userId).first<{organization_id:string}>();
@@ -691,7 +707,7 @@ app.post('/api/accountant/clients/invitations/accept', async (c) => {
 
 app.delete('/api/accountant/clients/:id', async (c) => {
   const auth=c.get('auth'),id=c.req.param('id');
-  const row=await c.env.DB.prepare("SELECT ac.id,ac.accountant_organization_id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND m.user_id=? AND m.workspace_type='accountant' AND m.status='ACTIVE'").bind(id,auth.userId).first<{id:string;accountant_organization_id:string}>();
+  const row=await c.env.DB.prepare("SELECT ac.id,ac.accountant_organization_id FROM accountant_clients ac JOIN memberships m ON m.organization_id=ac.accountant_organization_id WHERE ac.id=? AND m.user_id=? AND m.workspace_type='accountant' AND m.role IN ('owner','principal') AND m.status='ACTIVE'").bind(id,auth.userId).first<{id:string;accountant_organization_id:string}>();
   if(!row)return c.json({success:false,error:'Client record not found.'},404);
   await c.env.DB.prepare("UPDATE accountant_clients SET status='REVOKED',updated_at=? WHERE id=?").bind(nowIso(),id).run();
   await writeAudit(c.env.DB,{organizationId:row.accountant_organization_id,userId:auth.userId,action:'ACCOUNTANT_CLIENT_REVOKED',entityType:'accountant_client',entityId:id});
