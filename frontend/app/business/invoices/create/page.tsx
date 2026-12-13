@@ -31,7 +31,7 @@ export default function CreateInvoicePage() {
   const [gstinId,setGstinId] = useState("")
   const [invoiceNumber,setInvoiceNumber] = useState("")
   const [invoiceDate,setInvoiceDate] = useState(new Date().toISOString().slice(0,10))
-  const [documentType,setDocumentType] = useState("INV")
+  const documentType = "INV"
   const [placeOfSupply,setPlaceOfSupply] = useState("")
   const [buyerName,setBuyerName] = useState("")
   const [buyerGstin,setBuyerGstin] = useState("")
@@ -164,7 +164,7 @@ export default function CreateInvoicePage() {
                   <div className="mb-3 flex items-center justify-between"><p className="text-sm font-semibold">Line {index+1}</p><Button type="button" size="xs" variant="ghost" disabled={items.length===1} onClick={()=>setItems((current)=>current.filter((_,i)=>i!==index))}><Trash2 className="h-4 w-4 text-red-500" />Remove</Button></div>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="sm:col-span-2"><Input label="Description" required value={item.description} onChange={(event)=>updateItem(index,{description:event.target.value})} /></div>
-                    <Input label="HSN / SAC" required value={item.hsnSac} onChange={(event)=>updateItem(index,{hsnSac:event.target.value})} />
+                    <Input label="HSN / SAC (4, 6 or 8 digits)" required maxLength={8} value={item.hsnSac} onChange={(event)=>updateItem(index,{hsnSac:event.target.value})} />
                     <Input label="Unit" value={item.unit} onChange={(event)=>updateItem(index,{unit:event.target.value.toUpperCase()})} />
                     <Input label="Quantity" type="number" min="0.001" step="0.001" required value={String(item.quantity)} onChange={(event)=>updateItem(index,{quantity:Number(event.target.value)})} />
                     <Input label="Unit price (₹)" type="number" min="0" step="0.01" required value={String(item.unitPrice)} onChange={(event)=>updateItem(index,{unitPrice:Number(event.target.value)})} />
