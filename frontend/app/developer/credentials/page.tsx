@@ -18,7 +18,7 @@ export default function DeveloperCredentialsPage(){
  const organizationId=useWorkspaceStore((state)=>state.activeWorkspace?.membership.organizationId)
  const [rows,setRows]=useState<Credential[]>([])
  const [name,setName]=useState("")
- const [environment,setEnvironment]=useState("sandbox")
+ const [environment,setEnvironment]=useState("production")
  const [scopes,setScopes]=useState<string[]>(["gstins:read"])
  const [secret,setSecret]=useState("")
  const [created,setCreated]=useState<Created|null>(null)
@@ -62,7 +62,7 @@ export default function DeveloperCredentialsPage(){
      <div className="mb-4 flex items-center gap-2"><KeyRound className="h-5 w-5 text-blue-600"/><h2 className="font-semibold">Create API key</h2></div>
      <div className="space-y-4">
       <Input label="Key name" required value={name} onChange={(e)=>setName(e.target.value)} placeholder="ERP production integration"/>
-      <Select label="Environment" value={environment} onChange={(e)=>setEnvironment(e.target.value)} options={[{value:"sandbox",label:"Sandbox"},{value:"production",label:"Production"}]}/>
+      <Select label="Environment" value={environment} onChange={(e)=>setEnvironment(e.target.value)} options={[{value:"production",label:"Production"}]}/>
       <div><p className="mb-2 text-sm font-medium">Permissions</p>{[{id:"gstins:read",label:"Read GSTIN registrations"},{id:"invoices:read",label:"Read invoices"}].map(scope=><label key={scope.id} className="mb-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={scopes.includes(scope.id)} onChange={()=>toggleScope(scope.id)}/>{scope.label}</label>)}</div>
       <Button type="submit" loading={creating} disabled={!name.trim()||scopes.length===0}><Plus className="mr-2 h-4 w-4"/>Generate key</Button>
      </div>
