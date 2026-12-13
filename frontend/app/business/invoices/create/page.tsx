@@ -13,7 +13,7 @@ import { apiRequest } from "@/lib/api"
 import { useWorkspaceStore } from "@/lib/workspace-store"
 import { formatCurrency } from "@/lib/utils"
 import { Plus, Trash2, ArrowLeft, CheckCircle2 } from "lucide-react"
-import { GST_STATES } from "@/lib/gst-reference"
+import { GST_STATES,GST_RATES } from "@/lib/gst-reference"
 
 type GstinRecord = { id: string; gstin: string; legal_name: string; state_code: string; status: string }
 type LineItem = { description: string; hsnSac: string; quantity: number; unit: string; unitPrice: number; discountPercent: number; gstRate: number; cess: number }
@@ -139,7 +139,6 @@ export default function CreateInvoicePage() {
             {loadingGstins ? <p className="text-sm text-gray-500">Loading organization GSTINs…</p> : gstins.length===0 ? <Alert variant="warning">No GSTIN is registered in this workspace yet. <Link href="/business/gstins/add" className="font-semibold underline">Add a GSTIN</Link> before creating an invoice.</Alert> : null}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Select label="Supplier GSTIN" required value={gstinId} onChange={(event)=>setGstinId(event.target.value)} options={[{value:"",label:"Select GSTIN"},...gstins.map((g)=>({value:g.id,label:`${g.gstin} — ${g.legal_name}`}))]} />
-              <Select label="Document type" value={documentType} onChange={(event)=>setDocumentType(event.target.value)} options={[{value:"INV",label:"Tax invoice"},{value:"CRN",label:"Credit note"},{value:"DBN",label:"Debit note"},{value:"BIL",label:"Bill of supply"}]} />
               <Input label="Document number" required maxLength={40} value={invoiceNumber} onChange={(event)=>setInvoiceNumber(event.target.value)} placeholder="INV-2026-0001" />
               <Input label="Document date" type="date" required value={invoiceDate} onChange={(event)=>setInvoiceDate(event.target.value)} />
               <Select label="Place of supply" required value={placeOfSupply} onChange={(event)=>setPlaceOfSupply(event.target.value)} options={[{value:"",label:"Select state"},...states]} />
@@ -168,7 +167,7 @@ export default function CreateInvoicePage() {
                     <Input label="Quantity" type="number" min="0.001" step="0.001" required value={String(item.quantity)} onChange={(event)=>updateItem(index,{quantity:Number(event.target.value)})} />
                     <Input label="Unit price (₹)" type="number" min="0" step="0.01" required value={String(item.unitPrice)} onChange={(event)=>updateItem(index,{unitPrice:Number(event.target.value)})} />
                     <Input label="Discount (%)" type="number" min="0" max="100" step="0.01" value={String(item.discountPercent)} onChange={(event)=>updateItem(index,{discountPercent:Number(event.target.value)})} />
-                    <Select label="GST rate" value={String(item.gstRate)} onChange={(event)=>updateItem(index,{gstRate:Number(event.target.value)})} options={[0,0.1,0.25,1.5,3,5,6,12,18,28].map((rate)=>({value:String(rate),label:`${rate}%`}))} />
+                    <Select label="GST rate" value={String(item.gstRate)} onChange={(event)=>updateItem(index,{gstRate:Number(event.target.value)})} options={GST_RATES} />
                     <Input label="Cess amount (₹)" type="number" min="0" step="0.01" value={String(item.cess)} onChange={(event)=>updateItem(index,{cess:Number(event.target.value)})} />
                   </div>
                 </div>
