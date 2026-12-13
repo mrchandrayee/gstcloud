@@ -45,7 +45,7 @@ app.use('*', cors({
     }
   },
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-API-Key'],
   exposeHeaders: ['Content-Length', 'X-Kuma-Revision'],
   maxAge: 86400,
   credentials: true,
@@ -991,10 +991,12 @@ app.use('/v1/*', async (c,next) => {
   await next();
   if(credential){
     const timestamp=nowIso(),duration=Math.max(0,Date.now()-started);
-    await c.env.DB.batch([
-      c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,credential.id),
-      c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?)').bind(newId('req'),credential.id,credential.organization_id,c.req.method,new URL(c.req.url).pathname,c.res.status,duration,timestamp),
-    ]);
+    try {
+      await c.env.DB.batch([
+        c.env.DB.prepare('UPDATE api_credentials SET last_used_at=? WHERE id=?').bind(timestamp,credential.id),
+        c.env.DB.prepare('INSERT INTO api_request_logs (id,credential_id,organization_id,method,path,status_code,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?)').bind(newId('req'),credential.id,credential.organization_id,c.req.method,new URL(c.req.url).pathname,c.res.status,duration,timestamp),
+      ]);
+    } catch { /* API response must not fail because telemetry storage is temporarily unavailable. */ }
   }
 });
 
